@@ -46,13 +46,14 @@ function isJobAd(s){
  const hasJobTerm=jobTerms.some(x=>words.includes(clean(x)));
  const hasWorkPhrase=/(is var|eleman aran|personel aran|sofor aran|arac aran|yuk var|sefer var|yolcu alimi|is\s*al[iı]n[iı]yor|komisyon yok|kapasite)/i.test(t);
 
- // Kısa güzergâh + ücret ilanı: "Kadıköy - Ataşehir 600".
- if(hasRoute&&hasNumber&&raw.length<=450)return true;
- // Ayraçsız konum + ücret ilanı: "GOP AVCILAR 750++".
+ // Bölge + rakam tek başına iş ilanı değildir.
+ // Kısa güzergâhlar ve bölge/fiyat satırları ancak iş bağlamı varsa kabul edilir.
+ if(hasRoute&&hasNumber&&raw.length<=450&&(hasWorkPhrase||hasJobTerm))return true;
+ // Ayraçsız konum + ücret: tek başına yeterli kanıt sayılmaz.
  const chatterWords=['fiyat','fiyatlar','arkadaslar','beyler','bence','sizce','neden','niye','sohbet','tartisma','merhaba','selam'];
  const hasPlaceAmount=hasNumber&&words.length>=3&&words.length<=7&&raw.length<=100&&
   words.filter(x=>/[a-zçğıöşü]{3,}/i.test(x)&&!chatterWords.includes(x)).length>=2;
- if(hasPlaceAmount)return true;
+ if(hasPlaceAmount&&(hasWorkPhrase||hasJobTerm))return true;
  // Açık iş/araç/sefer ifadesi veya iş terimiyle birlikte ücret/saat/kapasite.
  if(hasWorkPhrase)return true;
  if(hasJobTerm&&hasNumber)return true;
