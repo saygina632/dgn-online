@@ -23,13 +23,13 @@ function isJobAd(s){
  const jobTerms=['is','iş','arac','araç','sofor','şoför','personel','eleman','kurye','nakliye','transfer','servis','yuk','yük','yolcu','sefer','kapasite','komisyon','gunluk','günlük','aranıyor','araniyor','alınır','alinir','lazim','lazım','calisma','çalışma','tasima','taşıma','isci','işçi','usta','montaj','temizlik','koltuk','yatak','baza'];
  const hasJobTerm=jobTerms.some(x=>t.includes(clean(x)));
  const hasNumber=/\d{2,}/.test(raw);
- const hasRoute=/(?:[a-zçğıöşü]{3,})\s*(?:-|→|➡|➜|/|\\bile\\b)\s*(?:[a-zçğıöşü]{3,})/i.test(raw);
+ const hasRoute=/(?:[a-zçğıöşü]{3,})\s*(?:-|→|➡|➜|\bile\b)\s*(?:[a-zçğıöşü]{3,})/i.test(raw);
  const hasWorkPhrase=/(iş var|is var|iş[\s-]*al[ıi]n[ıi]yor|eleman aran|personel aran|şoför aran|sofor aran|araç aran|arac aran|yük var|yuk var|sefer var)/i.test(t);
  const signals=Number(hasJobTerm)+Number(hasNumber)+Number(hasRoute)+Number(hasWorkPhrase);
  return hasWorkPhrase || (signals>=2 && (hasJobTerm || hasRoute));
 }
 function jobTokens(s){return [...new Set(clean(s).split(' ').filter(x=>x.length>2&&!['komisyon','acil','aranıyor','araniyor','iş','is','var','lütfen','lutfen'].includes(x)))];}
-function sameJob(a,b){const A=jobTokens(a),B=jobTokens(b);if(!A.length||!B.length)return false;const common=A.filter(x=>B.includes(x));const overlap=common.length/Math.min(A.length,B.length);const numsA=A.filter(x=>/\d/.test(x)),numsB=B.filter(x=>/\\d/.test(x));const numberMatch=!numsA.length||!numsB.length||numsA.some(x=>numsB.includes(x));return overlap>=0.78&&numberMatch;}
+function sameJob(a,b){const A=jobTokens(a),B=jobTokens(b);if(!A.length||!B.length)return false;const common=A.filter(x=>B.includes(x));const overlap=common.length/Math.min(A.length,B.length);const numsA=A.filter(x=>/\d/.test(x)),numsB=B.filter(x=>/\d/.test(x));const numberMatch=!numsA.length||!numsB.length||numsA.some(x=>numsB.includes(x));return overlap>=0.78&&numberMatch;}
 const log=(type,text,source='')=>{state.history.unshift({id:Date.now()+Math.random(),at:new Date().toISOString(),type,text:String(text).slice(0,600),source});state.history=state.history.slice(0,300)};
 const auth=(req,res,next)=>{const p=process.env.ADMIN_PASSWORD;if(!p)return res.status(503).json({error:'ADMIN_PASSWORD tanımlanmamış'});if(req.headers.authorization!=='Bearer '+p)return res.status(401).json({error:'Şifre hatalı'});next()};
 async function loadGroups(){
