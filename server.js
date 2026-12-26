@@ -64,4 +64,4 @@ app.post('/api/selection',async(q,r)=>{state.selected=Array.isArray(q.body.selec
 app.post('/api/target',async(q,r)=>{const id=q.body.target;if(id&&!groups.some(g=>g.id===id))return r.status(400).json({error:'Hedef grup bulunamadı'});state.target=id||'';await save();r.json({ok:true})});
 app.post('/api/run',async(q,r)=>{if(q.body.running&&(!sock||!state.target||!state.selected.length))return r.status(400).json({error:'WhatsApp, hedef grup ve kaynak gruplar hazır olmalı'});state.running=!!q.body.running;await save();r.json({running:state.running})});
 app.post('/api/logout',async(q,r)=>{state.running=false;await save();try{await sock?.logout()}catch{}sock=null;qrData=null;waStatus='Oturum kapatıldı';r.json({ok:true})});
-app.listen(PORT,'0.0.0.0',()=>console.log('DGN ONLINE listening on '+PORT));
+app.listen(PORT,'0.0.0.0',()=>{console.log('DGN ONLINE listening on '+PORT);setTimeout(()=>startWA().catch(e=>log('error','Otomatik WhatsApp bağlantısı: '+e.message)),1500)});
