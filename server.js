@@ -35,7 +35,7 @@ function isJobAd(s){
  if(explicitDiscussion || (chatHits>=2 && raw.length>65))return false;
 
  const hasNumber=/\d{2,}/.test(raw);
- const hasRoute=/(?:[a-zçğıöşü]{3,})\s*(?:-|\\/{1,}|→|➡|➜|\bile\b)\s*(?:[a-zçğıöşü]{3,})/i.test(raw.toLocaleLowerCase('tr-TR'));
+ const hasRoute=/(?:[a-zçğıöşü]{3,})\s*(?:-|\/{1,}|→|➡|➜|\bile\b)\s*(?:[a-zçğıöşü]{3,})/i.test(raw.toLocaleLowerCase('tr-TR'));
  const jobTerms=[
   'is','arac','sofor','personel','eleman','kurye','nakliye','transfer','servis',
   'yuk','yolcu','sefer','kapasite','komisyon','gunluk','araniyor','alinir',
