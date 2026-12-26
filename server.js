@@ -35,7 +35,10 @@ function isJobAd(s){
  if(explicitDiscussion || (chatHits>=2 && raw.length>65))return false;
 
  const hasNumber=/\d{2,}/.test(raw);
- const hasRoute=/(?:[a-zçğıöşü]{3,})\s*(?:-|\/{1,}|→|➡|➜|\bile\b)\s*(?:[a-zçğıöşü]{3,})/i.test(raw.toLocaleLowerCase('tr-TR'));
+ const routeWords=(raw.toLocaleLowerCase('tr-TR').match(/[a-zçğıöşü]{3,}/g)||[]);
+ const hasHyphenRoute=/(?:[a-zçğıöşü]{3,})\s*(?:-|→|➡|➜)\s*(?:[a-zçğıöşü]{3,})/i.test(raw.toLocaleLowerCase('tr-TR'));
+ const hasSlashRoute=/\//.test(raw);
+ const hasDistance=/\b\d+\s*km\b/i.test(raw);
  const jobTerms=[
   'is','arac','sofor','personel','eleman','kurye','nakliye','transfer','servis',
   'yuk','yolcu','sefer','kapasite','komisyon','gunluk','araniyor','alinir',
@@ -46,10 +49,15 @@ function isJobAd(s){
  const hasJobTerm=jobTerms.some(x=>words.includes(clean(x)));
  const hasWorkPhrase=/(is var|eleman aran|personel aran|sofor aran|arac aran|yuk var|sefer var|yolcu alimi|is\s*al[iı]n[iı]yor|komisyon yok|kapasite)/i.test(t);
 
- // Bölge + rakam tek başına iş ilanı değildir.
- // Kısa güzergâhlar ve bölge/fiyat satırları ancak iş bağlamı varsa kabul edilir.
- if(hasRoute&&hasNumber&&raw.length<=450&&(hasWorkPhrase||hasJobTerm))return true;
- // Ayraçsız konum + ücret: tek başına yeterli kanıt sayılmaz.
+ // Kısa ama gerçek güzergâh ilanlarını koru. Bölge + mesafe/fiyat satırlarını ele.
+ if(hasNumber&&hasHyphenRoute&&raw.length<=180)return true;
+ // Üç veya daha fazla yer adı içeren çok duraklı güzergâhları kabul et.
+ if(hasNumber&&hasSlashRoute&&!hasDistance&&routeWords.length>=3&&raw.length<=220)return true;
+ // "GOP AVCILAR 750++" gibi büyük harfli bölge + ücret ilanlarını koru.
+ const placePart=raw.replace(/\d[\s\S]*$/,'').trim();
+ const uppercasePlaces=placePart.length>0&&placePart===placePart.toLocaleUpperCase('tr-TR')&&routeWords.length>=2;
+ if(hasNumber&&!hasSlashRoute&&!hasDistance&&uppercasePlaces&&raw.length<=100)return true;
+ // Açık iş/araç/sefer bağlamı olmayan iki bölge + rakam metinlerini otomatik ilan sayma.
  const chatterWords=['fiyat','fiyatlar','arkadaslar','beyler','bence','sizce','neden','niye','sohbet','tartisma','merhaba','selam'];
  const hasPlaceAmount=hasNumber&&words.length>=3&&words.length<=7&&raw.length<=100&&
   words.filter(x=>/[a-zçğıöşü]{3,}/i.test(x)&&!chatterWords.includes(x)).length>=2;
@@ -112,8 +120,8 @@ function extractBody(message){
 }
 async function resolveGroupName(id){const cached=String(groups.find(g=>g.id===id)?.name||state.groupNames?.[id]||'').trim();if(cached&&cached!==id)return cached;try{const meta=await sock?.groupMetadata(id);const name=String(meta?.subject||'').trim();if(name){state.groupNames={...(state.groupNames||{}),[id]:name};groups=groups.map(g=>g.id===id?{...g,name}:g);await save();return name;}}catch(e){log('warning','Kaynak grup adı alınamadı; ilan adı beklemeden işlenecek: '+e.message)}return 'Kaynak grup (adı alınamadı)';}
 async function startWA(){if(busy||sock)return;busy=true;waStatus='Bağlantı kuruluyor';log('system','WhatsApp bağlantısı başlatılıyor; kayıtlı oturum korunuyor');try{const {state:creds,saveCreds}=await useMultiFileAuthState(path.join(DATA,'auth'));sock=makeWASocket({auth:creds,logger:pino({level:'silent'}),printQRInTerminal:false,browser:['DGN ONLINE','Chrome','1.0.0'],syncFullHistory:true,markOnlineOnConnect:false});sock.ev.on('creds.update',saveCreds);
-sock.ev.on('connection.update',async u=>{if(u.connection||u.qr||u.lastDisconnect){const code=u.lastDisconnect?.error?.output?.statusCode;log('connection','Bağlantı olayı: '+(u.connection||'durum güncellemesi')+(u.qr?' / QR üretildi':'')+(code?' / kod='+code:''));}if(u.qr){qrData=await QRCode.toDataURL(u.qr);waStatus='QR kodu bekleniyor'}if(u.connection==='open'){qrData=null;waStatus='WhatsApp bağlı';await loadGroups();const selectedCount=(state.selected||[]).length;if(state.target&&selectedCount){state.running=true;await save();log('system','Kayıtlı hedef ve kaynak gruplar korundu; dağıtım otomatik başlatıldı (seçili='+selectedCount+')')}else{state.running=false;await save();log('warning','Dağıtım başlamadı: hedef grup veya seçili kaynak grup ayarı eksik')}log('system','WhatsApp bağlantısı kuruldu')}if(u.connection==='close'){waStatus='Bağlantı kesildi';sock=null;qrData=null;const code=u.lastDisconnect?.error?.output?.statusCode;if(code!==DisconnectReason.loggedOut)setTimeout(()=>startWA().catch(()=>{}),5000);else log('error','Oturum kapandı; yeniden QR okutulmalı')}}); 
-sock.ev.on('groups.update',loadGroups);
+sock.ev.on('connection.update',async u=>{if(u.connection||u.qr||u.lastDisconnect){const code=u.lastDisconnect?.error?.output?.statusCode;log('connection','Bağlantı olayı: '+(u.connection||'durum güncellemesi')+(u.qr?' / QR üretildi':'')+(code?' / kod='+code:''));}if(u.qr){qrData=await QRCode.toDataURL(u.qr);waStatus='QR kodu bekleniyor'}if(u.connection==='open'){qrData=null;waStatus='WhatsApp bağlı';const selectedCount=(state.selected||[]).length;if(state.target&&selectedCount){state.running=true;await save();log('system','Kayıtlı hedef ve kaynak gruplar korundu; dağıtım otomatik başlatıldı (seçili='+selectedCount+')')}else{state.running=false;await save();log('warning','Dağıtım başlamadı: hedef grup veya seçili kaynak grup ayarı eksik')}log('system','WhatsApp bağlantısı kuruldu')}if(u.connection==='close'){waStatus='Bağlantı kesildi';sock=null;qrData=null;const code=u.lastDisconnect?.error?.output?.statusCode;if(code!==DisconnectReason.loggedOut)setTimeout(()=>startWA().catch(()=>{}),5000);else log('error','Oturum kapandı; yeniden QR okutulmalı')}}); 
+sock.ev.on('groups.update',async updates=>{try{for(const item of updates||[]){const id=String(item?.id||'');if(!id.endsWith('@g.us'))continue;const name=String(item?.subject||'').trim();if(!name)continue;state.groupNames={...(state.groupNames||{}),[id]:name};const at=groups.findIndex(g=>g.id===id);if(at>=0)groups[at]={...groups[at],name};else groups.push({id,name});}groups.sort((a,b)=>a.name.localeCompare(b.name,'tr'));await save();}catch(e){log('warning','Grup güncellemesi kaydedilemedi: '+e.message)}});
 sock.ev.on('messages.upsert',async({messages,type})=>{
  log('receive','WhatsApp mesaj olayı: type='+type+', adet='+(messages?.length||0)+', dağıtım='+(state.running?'açık':'kapalı')+', seçili='+state.selected.length);
  if(type!=='notify'||!state.running)return;
