@@ -39,6 +39,7 @@ function isJobAd(s){
  const hasHyphenRoute=/(?:[a-zçğıöşü]{3,})\s*(?:-|→|➡|➜)\s*(?:[a-zçğıöşü]{3,})/i.test(raw.toLocaleLowerCase('tr-TR'));
  const hasSlashRoute=/\//.test(raw);
  const hasDistance=/\b\d+\s*km\b/i.test(raw);
+ const hasPriceAfterDistance=/\b\d+\s*km\b[\s\S]*?\b\d{2,}\s*\+*/i.test(raw);
  const jobTerms=[
   'is','arac','sofor','personel','eleman','kurye','nakliye','transfer','servis',
   'yuk','yolcu','sefer','kapasite','komisyon','gunluk','araniyor','alinir',
@@ -52,18 +53,19 @@ function isJobAd(s){
  // Kısa ama gerçek güzergâh ilanlarını koru. Bölge + mesafe/fiyat satırlarını ele.
  if(hasNumber&&hasHyphenRoute&&raw.length<=180)return true;
  // Üç veya daha fazla yer adı içeren çok duraklı güzergâhları kabul et.
- if(hasNumber&&hasSlashRoute&&!hasDistance&&routeWords.length>=3&&raw.length<=220)return true;
+ if(hasNumber&&hasSlashRoute&&(!hasDistance||hasPriceAfterDistance)&&routeWords.length>=2&&raw.length<=220)return true;
  // İlanın ilk satırı kısa güzergâhsa, devamındaki açıklamalar kabulü engellemesin.
  const firstLine=raw.split(/\r?\n/).map(x=>x.trim()).find(Boolean)||'';
  const firstLineWords=firstLine.toLocaleLowerCase('tr-TR').match(/[a-zçğıöşü]{3,}/g)||[];
  const firstLineHasNumber=/\d{2,}/.test(firstLine);
  const firstLineHasSlash=/\//.test(firstLine);
  const firstLineHasDistance=/\b\d+\s*km\b/i.test(firstLine);
- if(firstLineHasNumber&&firstLineHasSlash&&!firstLineHasDistance&&firstLineWords.length>=3&&firstLine.length<=100)return true;
+ const firstLineHasPriceAfterDistance=/\b\d+\s*km\b[\s\S]*?\b\d{2,}\s*\+*/i.test(firstLine);
+ if(firstLineHasNumber&&firstLineHasSlash&&(!firstLineHasDistance||firstLineHasPriceAfterDistance)&&firstLineWords.length>=2&&firstLine.length<=100)return true;
  // "GOP AVCILAR 750++" gibi büyük harfli bölge + ücret ilanlarını koru.
  const placePart=raw.replace(/\d[\s\S]*$/,'').trim();
  const uppercasePlaces=placePart.length>0&&placePart===placePart.toLocaleUpperCase('tr-TR')&&routeWords.length>=2;
- if(hasNumber&&!hasSlashRoute&&!hasDistance&&uppercasePlaces&&raw.length<=100)return true;
+ if(hasNumber&&!hasSlashRoute&&(!hasDistance||hasPriceAfterDistance)&&uppercasePlaces&&raw.length<=100)return true;
  // Açık iş/araç/sefer bağlamı olmayan iki bölge + rakam metinlerini otomatik ilan sayma.
  const chatterWords=['fiyat','fiyatlar','arkadaslar','beyler','bence','sizce','neden','niye','sohbet','tartisma','merhaba','selam'];
  const hasPlaceAmount=hasNumber&&words.length>=3&&words.length<=7&&raw.length<=100&&
