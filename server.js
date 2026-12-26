@@ -104,16 +104,58 @@ async function loadGroups(){
   await save();
  }catch(e){log('error','Gruplar okunamadı: '+e.message)}
 }
+function unwrapMessage(message){
+ let m=message;
+ for(let i=0;i<6&&m;i++){
+  const next=m.ephemeralMessage?.message||m.viewOnceMessage?.message||m.viewOnceMessageV2?.message||m.viewOnceMessageV2Extension?.message||m.documentWithCaptionMessage?.message||m.editedMessage?.message;
+  if(!next)break;
+  m=next;
+ }
+ return m||{};
+}
+function extractBody(message){
+ const m=unwrapMessage(message);
+ return {msg:m,body:m.conversation||m.extendedTextMessage?.text||m.imageMessage?.caption||m.videoMessage?.caption||m.documentMessage?.caption||m.documentWithCaptionMessage?.message?.documentMessage?.caption||m.buttonsResponseMessage?.selectedDisplayText||m.listResponseMessage?.title||''};
+}
 async function resolveGroupName(id){const cached=String(groups.find(g=>g.id===id)?.name||state.groupNames?.[id]||'').trim();if(cached&&cached!==id)return cached;try{const meta=await sock?.groupMetadata(id);const name=String(meta?.subject||'').trim();if(name){state.groupNames={...(state.groupNames||{}),[id]:name};groups=groups.map(g=>g.id===id?{...g,name}:g);await save();return name;}}catch(e){log('warning','Kaynak grup adı alınamadı; ilan adı beklemeden işlenecek: '+e.message)}return 'Kaynak grup (adı alınamadı)';}
 async function startWA(){if(busy||sock)return;busy=true;log('system','WhatsApp bağlantısı başlatılıyor; kayıtlı oturum korunuyor');try{const {state:creds,saveCreds}=await useMultiFileAuthState(path.join(DATA,'auth'));sock=makeWASocket({auth:creds,logger:pino({level:'silent'}),printQRInTerminal:false,browser:['DGN ONLINE','Chrome','1.0.0'],syncFullHistory:true,markOnlineOnConnect:false});sock.ev.on('creds.update',saveCreds);
 sock.ev.on('connection.update',async u=>{if(u.connection||u.qr||u.lastDisconnect){const code=u.lastDisconnect?.error?.output?.statusCode;log('connection','Bağlantı olayı: '+(u.connection||'durum güncellemesi')+(u.qr?' / QR üretildi':'')+(code?' / kod='+code:''));}if(u.qr){qrData=await QRCode.toDataURL(u.qr);waStatus='QR kodu bekleniyor'}if(u.connection==='open'){qrData=null;waStatus='WhatsApp bağlı';await loadGroups();const validSelected=state.selected.filter(id=>groups.some(g=>g.id===id));if(state.target&&groups.some(g=>g.id===state.target)&&validSelected.length){state.selected=validSelected;state.running=true;await save();log('system','Kayıtlı hedef ve kaynak gruplar doğrulandı; ilan dağıtımı otomatik başlatıldı')}else{state.running=false;await save();log('warning','Dağıtım başlamadı: hedef grup veya seçili kaynak grup ayarı eksik')}log('system','WhatsApp bağlantısı kuruldu')}if(u.connection==='close'){waStatus='Bağlantı kesildi';sock=null;qrData=null;const code=u.lastDisconnect?.error?.output?.statusCode;if(code!==DisconnectReason.loggedOut)setTimeout(()=>startWA().catch(()=>{}),5000);else log('error','Oturum kapandı; yeniden QR okutulmalı')}}); 
 sock.ev.on('groups.update',loadGroups);
-sock.ev.on('messages.upsert',async({messages,type})=>{log('receive','WhatsApp mesaj olayı: type='+type+', adet='+(messages?.length||0)+', dağıtım='+(state.running?'açık':'kapalı')+', seçili='+state.selected.length);if(type!=='notify'||!state.running)return;for(const m of messages){try{const jid=m.key.remoteJid;if(!jid?.endsWith('@g.us')||jid===state.target||!state.selected.includes(jid)||m.key.fromMe)continue;const msg=m.message?.ephemeralMessage?.message||m.message;const source=await resolveGroupName(jid);const contextInfo=msg?.extendedTextMessage?.contextInfo||msg?.imageMessage?.contextInfo||msg?.videoMessage?.contextInfo||msg?.documentMessage?.contextInfo;const body=msg?.conversation||msg?.extendedTextMessage?.text||msg?.imageMessage?.caption||msg?.videoMessage?.caption||'';if(!body.trim())continue;state.counts.received++;const normalized=clean(body);const jobAd=isJobAd(body);if(normalized.length<12){state.counts.filtered++;log('filtered','Çok kısa yanıt/mesaj aktarılmadı',source);continue}if((contextInfo?.stanzaId||contextInfo?.quotedMessage)&&!jobAd){state.counts.filtered++;log('filtered','İş ilanı içermeyen alıntı/yanıt aktarılmadı',source);continue}if(!jobAd){state.counts.filtered++;log('filtered','İlan filtresinden geçtiği doğrulanamadı: '+body.slice(0,180),source);continue}const h=hash(normalized);if(state.seen.some(x=>x.hash===h)){state.counts.duplicates++;log('duplicate','Aynı ilan tekrarlandı',groups.find(g=>g.id===jid)?.name||jid);continue}
-const near=state.seen.find(x=>sameJob(x.text,body));if(near){state.counts.duplicates++;log('review','Benzer ilan kontrol için atlandı',groups.find(g=>g.id===jid)?.name||jid);continue}
-const route=body.split('\n').map(x=>x.trim()).filter(Boolean).slice(0,5).join('\n');
-const out='✦ DGN ONLINE ✦\n\n'+route+'\n\nKAYNAK GRUP\n'+source+'\n\nDOĞRU İŞ, DOĞRU GRUP';
-const reservation={hash:h,text:body,at:Date.now(),source,pending:true};state.seen.unshift(reservation);state.seen=state.seen.slice(0,5000);await save();try{await sock.sendMessage(state.target,{text:out});reservation.pending=false;state.counts.forwarded++;log('sent',route,source);await save()}catch(sendError){state.seen=state.seen.filter(x=>x!==reservation);await save();throw sendError}
-}catch(e){log('error','İlan işleme hatası: '+e.message)}}});log('system','Mesaj dinleyicisi kuruldu');}catch(e){sock=null;waStatus='Hata: '+e.message;log('error',e.message)}finally{busy=false}}
+sock.ev.on('messages.upsert',async({messages,type})=>{
+ log('receive','WhatsApp mesaj olayı: type='+type+', adet='+(messages?.length||0)+', dağıtım='+(state.running?'açık':'kapalı')+', seçili='+state.selected.length);
+ if(type!=='notify'||!state.running)return;
+ for(const m of messages||[]){
+  try{
+   const jid=m.key?.remoteJid||'';
+   let skip='';
+   if(!jid.endsWith('@g.us'))skip='Grup dışı JID';
+   else if(jid===state.target)skip='Hedef grubun kendi mesajı';
+   else if(!state.selected.includes(jid))skip='Kaynak grup seçili değil';
+   else if(m.key?.fromMe)skip='Kendi gönderdiğimiz mesaj';
+   if(skip){log('skip',skip+'; JID türü='+jid.split('@').pop());continue}
+   const extracted=extractBody(m.message);
+   const msg=extracted.msg,body=extracted.body;
+   if(!String(body).trim()){log('skip','Mesaj metni çıkarılamadı; içerik türleri='+Object.keys(msg||{}).join(','));continue}
+   const source=await resolveGroupName(jid);
+   state.counts.received++;
+   const normalized=clean(body),jobAd=isJobAd(body);
+   const contextInfo=msg?.extendedTextMessage?.contextInfo||msg?.imageMessage?.contextInfo||msg?.videoMessage?.contextInfo||msg?.documentMessage?.contextInfo;
+   if(normalized.length<8){state.counts.filtered++;log('filtered','Mesaj çok kısa: '+String(body).slice(0,100),source);continue}
+   if((contextInfo?.stanzaId||contextInfo?.quotedMessage)&&!jobAd){state.counts.filtered++;log('filtered','İş ilanı içermeyen alıntı/yanıt aktarılmadı: '+String(body).slice(0,120),source);continue}
+   if(!jobAd){state.counts.filtered++;log('filtered','İlan filtresinden geçmedi: '+String(body).slice(0,180),source);continue}
+   const h=hash(normalized);
+   if(state.seen.some(x=>x.hash===h)){state.counts.duplicates++;log('duplicate','Aynı ilan tekrarlandı',source);continue}
+   const near=state.seen.find(x=>sameJob(x.text,body));
+   if(near){state.counts.duplicates++;log('review','Benzer ilan kontrol için atlandı',source);continue}
+   const route=String(body).split('\\n').map(x=>x.trim()).filter(Boolean).slice(0,5).join('\\n');
+   const out='✦ DGN ONLINE ✦\\n\\n'+route+'\\n\\nKAYNAK GRUP\\n'+source+'\\n\\nDOĞRU İŞ, DOĞRU GRUP';
+   const reservation={hash:h,text:body,at:Date.now(),source,pending:true};
+   state.seen.unshift(reservation);state.seen=state.seen.slice(0,5000);await save();
+   try{await sock.sendMessage(state.target,{text:out});reservation.pending=false;state.counts.forwarded++;log('sent',route,source);await save()}
+   catch(sendError){state.seen=state.seen.filter(x=>x!==reservation);await save();throw sendError}
+  }catch(e){log('error','İlan işleme hatası: '+e.message)}
+ }
+});;log('system','Mesaj dinleyicisi kuruldu');}catch(e){sock=null;waStatus='Hata: '+e.message;log('error',e.message)}finally{busy=false}}
 app.get('/api/health',(q,r)=>r.json({ok:true,brand:'DGN ONLINE',whatsapp:waStatus,running:state.running,selectedCount:state.selected.length,targetConfigured:!!state.target,counts:state.counts}));
 app.post('/api/login',(q,r)=>{if(!process.env.ADMIN_PASSWORD)return r.status(503).json({error:'Şifre henüz ayarlanmamış'});r.status(q.body.password===process.env.ADMIN_PASSWORD?200:401).json({ok:q.body.password===process.env.ADMIN_PASSWORD})});
 app.use('/api',auth);
