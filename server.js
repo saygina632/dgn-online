@@ -10,10 +10,10 @@ const app=express(); app.use(express.json({limit:'1mb'})); app.use(express.stati
 const PORT=process.env.PORT||3000, DATA=process.env.DATA_DIR||'/data';
 await fs.mkdir(DATA,{recursive:true});
 const file=path.join(DATA,'state.json');
-const blank={selected:[],target:'',running:false,seen:[],history:[],counts:{received:0,forwarded:0,duplicates:0,filtered:0}};
+const blank={selected:[],target:'',running:false,groups:[],seen:[],history:[],counts:{received:0,forwarded:0,duplicates:0,filtered:0}};
 let state; try{state={...blank,...JSON.parse(await fs.readFile(file,'utf8'))}}catch{state=structuredClone(blank)}
-let sock=null,qrData=null,waStatus='Bağlı değil',groups=[],busy=false;
-const save=async()=>fs.writeFile(file,JSON.stringify(state,null,2));
+let sock=null,qrData=null,waStatus='Bağlı değil',groups=Array.isArray(state.groups)?state.groups:[],busy=false;
+const save=async()=>{state.groups=groups;await fs.writeFile(file,JSON.stringify(state,null,2))};
 const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
 const clean=s=>String(s||'').toLocaleLowerCase('tr-TR').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/https?:\/\/\S+/g,' ').replace(/[^a-z0-9çğıöşü+\s]/gi,' ').replace(/\s+/g,' ').trim();
 function jobTokens(s){return [...new Set(clean(s).split(' ').filter(x=>x.length>2&&!['komisyon','acil','aranıyor','araniyor','iş','is','var','lütfen','lutfen'].includes(x)))];}
@@ -25,6 +25,7 @@ async function loadGroups(){
  try{
   const all=await sock.groupFetchAllParticipating();
   const entries=Object.entries(all||{});
+  if(!entries.length&&groups.length){log('warning','WhatsApp grup listesi boş döndü; kayıtlı liste korundu');return;}
   const known=state.groupNames||{};
   const next=entries.map(([id,g])=>({id,name:String(g?.subject||known[id]||'').trim()}));
   const missing=next.filter(g=>!g.name);
