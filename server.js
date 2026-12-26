@@ -17,14 +17,25 @@ const save=async()=>{state.groups=groups;await fs.writeFile(file,JSON.stringify(
 const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
 const clean=s=>String(s||'').toLocaleLowerCase('tr-TR').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/https?:\/\/\S+/g,' ').replace(/[^a-z0-9çğıöşü+\s]/gi,' ').replace(/\s+/g,' ').trim();
 function isJobAd(s){
- const t=clean(s), raw=String(s||'');
- const words=new Set(t.split(' '));
- const has=(...xs)=>xs.some(x=>words.has(x));
- const jobTerms=['is','iş','arac','araç','sofor','şoför','personel','eleman','kurye','nakliye','transfer','servis','yuk','yük','yolcu','sefer','kapasite','komisyon','gunluk','günlük','aranıyor','araniyor','alınır','alinir','lazim','lazım','calisma','çalışma','tasima','taşıma','isci','işçi','usta','montaj','temizlik','koltuk','yatak','baza'];
- const hasJobTerm=jobTerms.some(x=>t.includes(clean(x)));
- const hasNumber=/\d{2,}/.test(raw);
+ const raw=String(s||'');
+ const t=clean(raw);
+ const words=new Set(t.split(' ').filter(Boolean));
+ const has=(...xs)=>xs.some(x=>words.has(clean(x)));
+ // Uzun sektör sohbetleri, tavsiyeler ve fiyat tartışmaları ilan değildir.
+ const discussionMarkers=[
+  'arkadaslar','ogrenin artik','yazik gunah','sektorun','sektor','hep birlikte',
+  'sahip cikacagiz','nedir yani','moda oldu','zarara sokup','fiyatlari geri',
+  'fiyatlari git gide','martiya','c ilkini'
+ ];
+ const discussionHits=discussionMarkers.filter(x=>t.includes(clean(x))).length;
+ if(raw.length>420 && discussionHits>=2)return false;
+ if(discussionHits>=3)return false;
+ // Kelimeyi alt dizge olarak arama: "işimiz" içindeki "iş" tek başına ilan sinyali sayılmaz.
+ const jobTerms=['arac','sofor','personel','eleman','kurye','nakliye','transfer','servis','yuk','yolcu','sefer','kapasite','komisyon','gunluk','aranıyor','araniyor','alinir','lazim','calisma','tasima','isci','usta','montaj','temizlik','koltuk','yatak','baza'];
+ const hasJobTerm=jobTerms.some(x=>words.has(clean(x)));
+ const hasNumber=/\b\d{2,}\b/.test(raw);
  const hasRoute=/(?:[a-zçğıöşü]{3,})\s*(?:-|→|➡|➜|\bile\b)\s*(?:[a-zçğıöşü]{3,})/i.test(raw);
- const hasWorkPhrase=/(iş var|is var|iş[\s-]*al[ıi]n[ıi]yor|eleman aran|personel aran|şoför aran|sofor aran|araç aran|arac aran|yük var|yuk var|sefer var)/i.test(t);
+ const hasWorkPhrase=/(iş var|is var|iş[\s-]*al[ıi]n[ıi]yor|eleman aran|personel aran|şoför aran|sofor aran|araç aran|arac aran|yük var|yuk var|sefer var|yolcu alimi|yolcu alımı)/i.test(t);
  const signals=Number(hasJobTerm)+Number(hasNumber)+Number(hasRoute)+Number(hasWorkPhrase);
  return hasWorkPhrase || (signals>=2 && (hasJobTerm || hasRoute));
 }
