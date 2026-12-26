@@ -17,7 +17,7 @@ const save=async()=>fs.writeFile(file,JSON.stringify(state,null,2));
 const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
 const clean=s=>String(s||'').toLocaleLowerCase('tr-TR').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/https?:\/\/\S+/g,' ').replace(/[^a-z0-9çğıöşü+\s]/gi,' ').replace(/\s+/g,' ').trim();
 function jobTokens(s){return [...new Set(clean(s).split(' ').filter(x=>x.length>2&&!['komisyon','acil','aranıyor','araniyor','iş','is','var','lütfen','lutfen'].includes(x)))];}
-function sameJob(a,b){const A=jobTokens(a),B=jobTokens(b);if(!A.length||!B.length)return false;const common=A.filter(x=>B.includes(x));const overlap=common.length/Math.min(A.length,B.length);const numsA=A.filter(x=>/\\d/.test(x)),numsB=B.filter(x=>/\\d/.test(x));const numberMatch=!numsA.length||!numsB.length||numsA.some(x=>numsB.includes(x));return overlap>=0.78&&numberMatch;}
+function sameJob(a,b){const A=jobTokens(a),B=jobTokens(b);if(!A.length||!B.length)return false;const common=A.filter(x=>B.includes(x));const overlap=common.length/Math.min(A.length,B.length);const numsA=A.filter(x=>/\d/.test(x)),numsB=B.filter(x=>/\\d/.test(x));const numberMatch=!numsA.length||!numsB.length||numsA.some(x=>numsB.includes(x));return overlap>=0.78&&numberMatch;}
 const log=(type,text,source='')=>{state.history.unshift({id:Date.now()+Math.random(),at:new Date().toISOString(),type,text:String(text).slice(0,600),source});state.history=state.history.slice(0,300)};
 const auth=(req,res,next)=>{const p=process.env.ADMIN_PASSWORD;if(!p)return res.status(503).json({error:'ADMIN_PASSWORD tanımlanmamış'});if(req.headers.authorization!=='Bearer '+p)return res.status(401).json({error:'Şifre hatalı'});next()};
 async function loadGroups(){
@@ -54,7 +54,7 @@ sock.ev.on('messages.upsert',async({messages,type})=>{if(type!=='notify'||!state
 const near=state.seen.find(x=>sameJob(x.text,body));if(near){state.counts.duplicates++;log('review','Benzer ilan kontrol için atlandı',groups.find(g=>g.id===jid)?.name||jid);continue}
 const route=body.split('\n').map(x=>x.trim()).filter(Boolean).slice(0,5).join('\n');
 const out='✦ DGN ONLINE ✦\n\n'+route+'\n\nKAYNAK GRUP\n'+source+'\n\nDOĞRU İŞ, DOĞRU GRUP';
-await sock.sendMessage(state.target,{text:out});state.seen.unshift({hash:h,text:body,at:Date.now(),source});state.seen=state.seen.slice(0,5000);state.counts.forwarded++;log('sent',route,source);await save();
+const reservation={hash:h,text:body,at:Date.now(),source,pending:true};state.seen.unshift(reservation);state.seen=state.seen.slice(0,5000);await save();try{await sock.sendMessage(state.target,{text:out});reservation.pending=false;state.counts.forwarded++;log('sent',route,source);await save()}catch(sendError){state.seen=state.seen.filter(x=>x!==reservation);await save();throw sendError}
 }catch(e){log('error',e.message)}}});}catch(e){sock=null;waStatus='Hata: '+e.message;log('error',e.message)}finally{busy=false}}
 app.get('/api/health',(q,r)=>r.json({ok:true,brand:'DGN ONLINE'}));
 app.post('/api/login',(q,r)=>{if(!process.env.ADMIN_PASSWORD)return r.status(503).json({error:'Şifre henüz ayarlanmamış'});r.status(q.body.password===process.env.ADMIN_PASSWORD?200:401).json({ok:q.body.password===process.env.ADMIN_PASSWORD})});
