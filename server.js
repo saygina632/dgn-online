@@ -48,6 +48,11 @@ function isJobAd(s){
 
  // Kısa güzergâh + ücret ilanı: "Kadıköy - Ataşehir 600".
  if(hasRoute&&hasNumber&&raw.length<=450)return true;
+ // Ayraçsız konum + ücret ilanı: "GOP AVCILAR 750++".
+ const chatterWords=['fiyat','fiyatlar','arkadaslar','beyler','bence','sizce','neden','niye','sohbet','tartisma','merhaba','selam'];
+ const hasPlaceAmount=hasNumber&&words.length>=3&&words.length<=7&&raw.length<=100&&
+  words.filter(x=>/[a-zçğıöşü]{3,}/i.test(x)&&!chatterWords.includes(x)).length>=2;
+ if(hasPlaceAmount)return true;
  // Açık iş/araç/sefer ifadesi veya iş terimiyle birlikte ücret/saat/kapasite.
  if(hasWorkPhrase)return true;
  if(hasJobTerm&&hasNumber)return true;
