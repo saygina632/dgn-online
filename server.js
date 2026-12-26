@@ -19,7 +19,32 @@ const clean=s=>String(s||'').toLocaleLowerCase('tr-TR').normalize('NFD').replace
 function similarity(a,b){const A=new Set(clean(a).split(' ').filter(x=>x.length>2)),B=new Set(clean(b).split(' ').filter(x=>x.length>2));if(!A.size||!B.size)return 0;let n=0;for(const x of A)if(B.has(x))n++;return n/Math.max(A.size,B.size)}
 const log=(type,text,source='')=>{state.history.unshift({id:Date.now()+Math.random(),at:new Date().toISOString(),type,text:String(text).slice(0,600),source});state.history=state.history.slice(0,300)};
 const auth=(req,res,next)=>{const p=process.env.ADMIN_PASSWORD;if(!p)return res.status(503).json({error:'ADMIN_PASSWORD tanımlanmamış'});if(req.headers.authorization!=='Bearer '+p)return res.status(401).json({error:'Şifre hatalı'});next()};
-async function loadGroups(){if(!sock)return;try{const all=await sock.groupFetchAll参加?.();}catch{} try{const all=await sock.groupFetchAllParticipating();groups=Object.entries(all||{}).map(([id,g])=>({id,name:g.subject||id})).sort((a,b)=>a.name.localeCompare(b.name,'tr'));}catch(e){log('error','Gruplar okunamadı: '+e.message)}}
+async function loadGroups(){
+ if(!sock)return;
+ try{
+  const all=await sock.groupFetchAllParticipating();
+  const entries=Object.entries(all||{});
+  const known=state.groupNames||{};
+  const next=entries.map(([id,g])=>({id,name:String(g?.subject||known[id]||'').trim()}));
+  const missing=next.filter(g=>!g.name);
+  let cursor=0;
+  const workers=Array.from({length:4},async()=>{
+   while(cursor<missing.length){
+    const item=missing[cursor++];
+    try{
+     const meta=await sock.groupMetadata(item.id);
+     const name=String(meta?.subject||'').trim();
+     if(name){item.name=name;known[item.id]=name;}
+    }catch{}
+   }
+  });
+  await Promise.all(workers);
+  for(const g of next)if(g.name)known[g.id]=g.name;
+  state.groupNames=known;
+  groups=next.map(g=>({id:g.id,name:g.name||g.id})).sort((a,b)=>a.name.localeCompare(b.name,'tr'));
+  await save();
+ }catch(e){log('error','Gruplar okunamadı: '+e.message)}
+}
 async function startWA(){if(busy||sock)return;busy=true;try{const {state:creds,saveCreds}=await useMultiFileAuthState(path.join(DATA,'auth'));const {version}=await fetchLatestBaileysVersion();sock=makeWASocket({version,auth:creds,logger:pino({level:'silent'}),printQRInTerminal:false,browser:['DGN ONLINE','Chrome','1.0.0'],syncFullHistory:false,markOnlineOnConnect:false});sock.ev.on('creds.update',saveCreds);
 sock.ev.on('connection.update',async u=>{if(u.qr){qrData=await QRCode.toDataURL(u.qr);waStatus='QR kodu bekleniyor'}if(u.connection==='open'){qrData=null;waStatus='WhatsApp bağlı';await loadGroups();log('system','WhatsApp bağlantısı kuruldu')}if(u.connection==='close'){waStatus='Bağlantı kesildi';sock=null;qrData=null;const code=u.lastDisconnect?.error?.output?.statusCode;if(code!==DisconnectReason.loggedOut)setTimeout(()=>startWA().catch(()=>{}),5000);else log('error','Oturum kapandı; yeniden QR okutulmalı')}}); 
 sock.ev.on('groups.update',loadGroups);
