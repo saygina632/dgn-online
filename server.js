@@ -53,6 +53,13 @@ function isJobAd(s){
  if(hasNumber&&hasHyphenRoute&&raw.length<=180)return true;
  // Üç veya daha fazla yer adı içeren çok duraklı güzergâhları kabul et.
  if(hasNumber&&hasSlashRoute&&!hasDistance&&routeWords.length>=3&&raw.length<=220)return true;
+ // İlanın ilk satırı kısa güzergâhsa, devamındaki açıklamalar kabulü engellemesin.
+ const firstLine=raw.split(/\r?\n/).map(x=>x.trim()).find(Boolean)||'';
+ const firstLineWords=firstLine.toLocaleLowerCase('tr-TR').match(/[a-zçğıöşü]{3,}/g)||[];
+ const firstLineHasNumber=/\d{2,}/.test(firstLine);
+ const firstLineHasSlash=/\//.test(firstLine);
+ const firstLineHasDistance=/\b\d+\s*km\b/i.test(firstLine);
+ if(firstLineHasNumber&&firstLineHasSlash&&!firstLineHasDistance&&firstLineWords.length>=3&&firstLine.length<=100)return true;
  // "GOP AVCILAR 750++" gibi büyük harfli bölge + ücret ilanlarını koru.
  const placePart=raw.replace(/\d[\s\S]*$/,'').trim();
  const uppercasePlaces=placePart.length>0&&placePart===placePart.toLocaleUpperCase('tr-TR')&&routeWords.length>=2;
