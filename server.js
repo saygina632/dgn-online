@@ -86,22 +86,14 @@ async function loadGroups(){
   if(!entries.length&&groups.length){log('warning','WhatsApp grup listesi boş döndü; kayıtlı liste korundu');return;}
   const known=state.groupNames||{};
   const next=entries.map(([id,g])=>({id,name:String(g?.subject||known[id]||'').trim()}));
-  const missing=next.filter(g=>!g.name);
-  let cursor=0;
-  const workers=Array.from({length:4},async()=>{
-   while(cursor<missing.length){
-    const item=missing[cursor++];
-    try{
-     const meta=await sock.groupMetadata(item.id);
-     const name=String(meta?.subject||'').trim();
-     if(name){item.name=name;known[item.id]=name;}
-    }catch{}
-   }
-  });
-  await Promise.all(workers);
+  // Eksik/limitli WhatsApp grup listesi yanıtı seçili kaynakları silemez.
   for(const g of next)if(g.name)known[g.id]=g.name;
   state.groupNames=known;
-  groups=next.map(g=>({id:g.id,name:g.name||g.id})).sort((a,b)=>a.name.localeCompare(b.name,'tr'));
+  const byId=new Map(next.map(g=>[g.id,{id:g.id,name:g.name||known[g.id]||g.id}]));
+  for(const id of state.selected||[]){
+   if(!byId.has(id))byId.set(id,{id,name:known[id]||groups.find(g=>g.id===id)?.name||id});
+  }
+  groups=[...byId.values()].sort((a,b)=>a.name.localeCompare(b.name,'tr'));
   await save();
  }catch(e){log('error','Gruplar okunamadı: '+e.message)}
 }
@@ -120,7 +112,7 @@ function extractBody(message){
 }
 async function resolveGroupName(id){const cached=String(groups.find(g=>g.id===id)?.name||state.groupNames?.[id]||'').trim();if(cached&&cached!==id)return cached;try{const meta=await sock?.groupMetadata(id);const name=String(meta?.subject||'').trim();if(name){state.groupNames={...(state.groupNames||{}),[id]:name};groups=groups.map(g=>g.id===id?{...g,name}:g);await save();return name;}}catch(e){log('warning','Kaynak grup adı alınamadı; ilan adı beklemeden işlenecek: '+e.message)}return 'Kaynak grup (adı alınamadı)';}
 async function startWA(){if(busy||sock)return;busy=true;waStatus='Bağlantı kuruluyor';log('system','WhatsApp bağlantısı başlatılıyor; kayıtlı oturum korunuyor');try{const {state:creds,saveCreds}=await useMultiFileAuthState(path.join(DATA,'auth'));sock=makeWASocket({auth:creds,logger:pino({level:'silent'}),printQRInTerminal:false,browser:['DGN ONLINE','Chrome','1.0.0'],syncFullHistory:true,markOnlineOnConnect:false});sock.ev.on('creds.update',saveCreds);
-sock.ev.on('connection.update',async u=>{if(u.connection||u.qr||u.lastDisconnect){const code=u.lastDisconnect?.error?.output?.statusCode;log('connection','Bağlantı olayı: '+(u.connection||'durum güncellemesi')+(u.qr?' / QR üretildi':'')+(code?' / kod='+code:''));}if(u.qr){qrData=await QRCode.toDataURL(u.qr);waStatus='QR kodu bekleniyor'}if(u.connection==='open'){qrData=null;waStatus='WhatsApp bağlı';await loadGroups();const validSelected=state.selected.filter(id=>groups.some(g=>g.id===id));if(state.target&&groups.some(g=>g.id===state.target)&&validSelected.length){state.selected=validSelected;state.running=true;await save();log('system','Kayıtlı hedef ve kaynak gruplar doğrulandı; ilan dağıtımı otomatik başlatıldı')}else{state.running=false;await save();log('warning','Dağıtım başlamadı: hedef grup veya seçili kaynak grup ayarı eksik')}log('system','WhatsApp bağlantısı kuruldu')}if(u.connection==='close'){waStatus='Bağlantı kesildi';sock=null;qrData=null;const code=u.lastDisconnect?.error?.output?.statusCode;if(code!==DisconnectReason.loggedOut)setTimeout(()=>startWA().catch(()=>{}),5000);else log('error','Oturum kapandı; yeniden QR okutulmalı')}}); 
+sock.ev.on('connection.update',async u=>{if(u.connection||u.qr||u.lastDisconnect){const code=u.lastDisconnect?.error?.output?.statusCode;log('connection','Bağlantı olayı: '+(u.connection||'durum güncellemesi')+(u.qr?' / QR üretildi':'')+(code?' / kod='+code:''));}if(u.qr){qrData=await QRCode.toDataURL(u.qr);waStatus='QR kodu bekleniyor'}if(u.connection==='open'){qrData=null;waStatus='WhatsApp bağlı';await loadGroups();const selectedCount=(state.selected||[]).length;if(state.target&&selectedCount){state.running=true;await save();log('system','Kayıtlı hedef ve kaynak gruplar korundu; dağıtım otomatik başlatıldı (seçili='+selectedCount+')')}else{state.running=false;await save();log('warning','Dağıtım başlamadı: hedef grup veya seçili kaynak grup ayarı eksik')}log('system','WhatsApp bağlantısı kuruldu')}if(u.connection==='close'){waStatus='Bağlantı kesildi';sock=null;qrData=null;const code=u.lastDisconnect?.error?.output?.statusCode;if(code!==DisconnectReason.loggedOut)setTimeout(()=>startWA().catch(()=>{}),5000);else log('error','Oturum kapandı; yeniden QR okutulmalı')}}); 
 sock.ev.on('groups.update',loadGroups);
 sock.ev.on('messages.upsert',async({messages,type})=>{
  log('receive','WhatsApp mesaj olayı: type='+type+', adet='+(messages?.length||0)+', dağıtım='+(state.running?'açık':'kapalı')+', seçili='+state.selected.length);
