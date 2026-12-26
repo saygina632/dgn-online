@@ -17,34 +17,52 @@ const save=async()=>{state.groups=groups;await fs.writeFile(file,JSON.stringify(
 const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
 const clean=s=>String(s||'').toLocaleLowerCase('tr-TR').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/https?:\/\/\S+/g,' ').replace(/[^a-z0-9çğıöşü+\s]/gi,' ').replace(/\s+/g,' ').trim();
 function isJobAd(s){
- const raw=String(s||'');
+ const raw=String(s||'').trim();
  const t=clean(raw);
- const words=new Set(t.split(' ').filter(Boolean));
- const has=(...xs)=>xs.some(x=>words.has(clean(x)));
- // Uzun sektör sohbetleri, tavsiyeler ve fiyat tartışmaları ilan değildir.
- const discussionMarkers=[
-  'arkadaslar','ogrenin artik','yazik gunah','sektorun','sektor','hep birlikte',
-  'sahip cikacagiz','nedir yani','moda oldu','zarara sokup','fiyatlari geri',
-  'fiyatlari git gide','martiya','c ilkini'
+ const words=t.split(' ').filter(Boolean);
+ if(t.length<8||words.length<2)return false;
+ // Sohbet/fiyat tartışması olduğu açık olan metinleri ele; tek bir kelime yüzünden ilanı engelleme.
+ const chatPhrases=[
+  'arkadaslar fiyatlari','fiyatlari geri cek','fiyatlari git gide',
+  'sektor boyle','sektorde herkes','ne hale geldik','yazik gunah',
+  'birbirimizi kirmayalim','sohbet ediyoruz','fikrinizi alalim',
+  'sizce ne yapalim','fiyat tartismasi'
  ];
- const discussionHits=discussionMarkers.filter(x=>t.includes(clean(x))).length;
- if(raw.length>420 && discussionHits>=2)return false;
- if(discussionHits>=3)return false;
- // Kelimeyi alt dizge olarak arama: "işimiz" içindeki "iş" tek başına ilan sinyali sayılmaz.
- const jobTerms=['arac','sofor','personel','eleman','kurye','nakliye','transfer','servis','yuk','yolcu','sefer','kapasite','komisyon','gunluk','aranıyor','araniyor','alinir','lazim','calisma','tasima','isci','usta','montaj','temizlik','koltuk','yatak','baza'];
- const hasJobTerm=jobTerms.some(x=>words.has(clean(x)));
- const hasNumber=/\b\d{2,}\b/.test(raw);
- // Türkçe şehir/ilçe adlarını önce ASCII'ye çevir; "Kadıköy -Ataşehir 600" gibi kısa ilanları kaçırma.
- const routeText=raw.toLocaleLowerCase('tr-TR').normalize('NFD').replace(/[\u0300-\u036f]/g,'');
- const hasRoute=/(?:[a-z]{3,})\s*(?:-|→|➡|➜|\bile\b)\s*(?:[a-z]{3,})/i.test(routeText);
- const hasWorkPhrase=/(iş var|is var|iş[\s-]*al[ıi]n[ıi]yor|eleman aran|personel aran|şoför aran|sofor aran|araç aran|arac aran|yük var|yuk var|sefer var|yolcu alimi|yolcu alımı)/i.test(t);
- // İki yer adı + ücret/kapasite sayısı tek başına yeterli ilan sinyalidir.
- if(hasRoute && hasNumber)return true;
- const signals=Number(hasJobTerm)+Number(hasNumber)+Number(hasRoute)+Number(hasWorkPhrase);
- return hasWorkPhrase || (signals>=2 && (hasJobTerm || hasRoute));
+ const chatHits=chatPhrases.filter(x=>t.includes(x)).length;
+ if(chatHits>=1 && raw.length>100)return false;
+ const hasNumber=/\d{2,}/.test(raw);
+ const hasRoute=/(?:[a-zçğıöşü]{3,})\s*(?:-|→|➡|➜|\\bile\\b)\\s*(?:[a-zçğıöşü]{3,})/i.test(raw.toLocaleLowerCase('tr-TR'));
+ const jobTerms=[
+  'is','iş','arac','araç','sofor','şoför','personel','eleman','kurye','nakliye',
+  'transfer','servis','yuk','yük','yolcu','sefer','kapasite','komisyon','gunluk',
+  'günlük','aranıyor','araniyor','alınıyor','alinir','lazim','lazım','calisma',
+  'çalışma','tasima','taşıma','isci','işçi','usta','montaj','temizlik','koltuk',
+  'yatak','baza','kamyon','kamyonet','minibus','minibüs','taksi','vip','acil',
+  'sabah','aksam','akşam','gece','haftalik','haftalık','yevmiye','maas','maaş'
+ ];
+ const hasJobTerm=jobTerms.some(x=>words.includes(clean(x)));
+ const hasWorkPhrase=/(iş var|is var|eleman aran|personel aran|şoför aran|sofor aran|araç aran|arac aran|yük var|yuk var|sefer var|yolcu alimi|yolcu alımı|iş[\\s-]*al[ıi]n[ıi]yor)/i.test(t);
+ // Güzergâh + rakam, iş kelimesi geçmese bile ilandır: Kadıköy - Ataşehir 600.
+ if(hasRoute&&hasNumber)return true;
+ // İş/araç/sefer terimi ve ücret, saat, kapasite gibi sayı birlikteyse kabul et.
+ if(hasJobTerm&&hasNumber)return true;
+ if(hasWorkPhrase)return true;
+ // Kaynaklar iş paylaşım grupları olduğundan, kısa ve sayısal konum/ücret ilanlarını kaçırma.
+ if(hasNumber&&words.length>=3&&raw.length<=320)return true;
+ return false;
 }
-function jobTokens(s){return [...new Set(clean(s).split(' ').filter(x=>x.length>2&&!['komisyon','acil','aranıyor','araniyor','iş','is','var','lütfen','lutfen'].includes(x)))];}
-function sameJob(a,b){const A=jobTokens(a),B=jobTokens(b);if(!A.length||!B.length)return false;const common=A.filter(x=>B.includes(x));const overlap=common.length/Math.min(A.length,B.length);const numsA=A.filter(x=>/\d/.test(x)),numsB=B.filter(x=>/\d/.test(x));const numberMatch=!numsA.length||!numsB.length||numsA.some(x=>numsB.includes(x));return overlap>=0.78&&numberMatch;}
+function jobTokens(s){return [...new Set(clean(s).split(' ').filter(x=>x.length>2&&!['komisyon','acil','araniyor','is','var','lutfen'].includes(x)))];}
+function sameJob(a,b){
+ const A=jobTokens(a),B=jobTokens(b);
+ if(!A.length||!B.length)return false;
+ const numsA=A.filter(x=>/\\d/.test(x)).sort(),numsB=B.filter(x=>/\\d/.test(x)).sort();
+ // Fiyat/kapasite farklıysa iki ilan asla aynı sayılmaz.
+ if(numsA.join('|')!==numsB.join('|'))return false;
+ const common=A.filter(x=>B.includes(x)).length;
+ const union=new Set([...A,...B]).size;
+ // Önceki %78 alt sınırı farklı işleri fazla kolayca mükerrer sayıyordu.
+ return union>0&&common/union>=0.88;
+}
 const log=(type,text,source='')=>{state.history.unshift({id:Date.now()+Math.random(),at:new Date().toISOString(),type,text:String(text).slice(0,600),source});state.history=state.history.slice(0,300)};
 process.on('unhandledRejection',reason=>{const message=reason instanceof Error?reason.stack||reason.message:String(reason);log('error','WhatsApp arka plan hatası yakalandı; servis kapatılmadı: '+message);save().catch(()=>{});});
 const auth=(req,res,next)=>{const p=process.env.ADMIN_PASSWORD;if(!p)return res.status(503).json({error:'ADMIN_PASSWORD tanımlanmamış'});if(req.headers.authorization!=='Bearer '+p)return res.status(401).json({error:'Şifre hatalı'});next()};
