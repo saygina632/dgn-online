@@ -1,0 +1,42 @@
+import express from 'express';
+import makeWASocket,{DisconnectReason,useMultiFileAuthState,fetchLatestBaileysVersion} from '@whiskeysockets/baileys';
+import pino from 'pino';
+import QRCode from 'qrcode';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import crypto from 'node:crypto';
+
+const app=express(); app.use(express.json({limit:'1mb'})); app.use(express.static('public'));
+const PORT=process.env.PORT||3000, DATA=process.env.DATA_DIR||'/data';
+await fs.mkdir(DATA,{recursive:true});
+const file=path.join(DATA,'state.json');
+const blank={selected:[],target:'',running:false,seen:[],history:[],counts:{received:0,forwarded:0,duplicates:0,filtered:0}};
+let state; try{state={...blank,...JSON.parse(await fs.readFile(file,'utf8'))}}catch{state=structuredClone(blank)}
+let sock=null,qrData=null,waStatus='Bağlı değil',groups=[],busy=false;
+const save=async()=>fs.writeFile(file,JSON.stringify(state,null,2));
+const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
+const clean=s=>String(s||'').toLocaleLowerCase('tr-TR').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/https?:\/\/\S+/g,' ').replace(/[^a-z0-9çğıöşü+\s]/gi,' ').replace(/\s+/g,' ').trim();
+function similarity(a,b){const A=new Set(clean(a).split(' ').filter(x=>x.length>2)),B=new Set(clean(b).split(' ').filter(x=>x.length>2));if(!A.size||!B.size)return 0;let n=0;for(const x of A)if(B.has(x))n++;return n/Math.max(A.size,B.size)}
+const log=(type,text,source='')=>{state.history.unshift({id:Date.now()+Math.random(),at:new Date().toISOString(),type,text:String(text).slice(0,600),source});state.history=state.history.slice(0,300)};
+const auth=(req,res,next)=>{const p=process.env.ADMIN_PASSWORD;if(!p)return res.status(503).json({error:'ADMIN_PASSWORD tanımlanmamış'});if(req.headers.authorization!=='Bearer '+p)return res.status(401).json({error:'Şifre hatalı'});next()};
+async function loadGroups(){if(!sock)return;try{const all=await sock.groupFetchAll参加?.();}catch{} try{const all=await sock.groupFetchAllParticipating();groups=Object.entries(all||{}).map(([id,g])=>({id,name:g.subject||id})).sort((a,b)=>a.name.localeCompare(b.name,'tr'));}catch(e){log('error','Gruplar okunamadı: '+e.message)}}
+async function startWA(){if(busy||sock)return;busy=true;try{const {state:creds,saveCreds}=await useMultiFileAuthState(path.join(DATA,'auth'));const {version}=await fetchLatestBaileysVersion();sock=makeWASocket({version,auth:creds,logger:pino({level:'silent'}),printQRInTerminal:false,browser:['DGN ONLINE','Chrome','1.0.0'],syncFullHistory:false,markOnlineOnConnect:false});sock.ev.on('creds.update',saveCreds);
+sock.ev.on('connection.update',async u=>{if(u.qr){qrData=await QRCode.toDataURL(u.qr);waStatus='QR kodu bekleniyor'}if(u.connection==='open'){qrData=null;waStatus='WhatsApp bağlı';await loadGroups();log('system','WhatsApp bağlantısı kuruldu')}if(u.connection==='close'){waStatus='Bağlantı kesildi';sock=null;qrData=null;const code=u.lastDisconnect?.error?.output?.statusCode;if(code!==DisconnectReason.loggedOut)setTimeout(()=>startWA().catch(()=>{}),5000);else log('error','Oturum kapandı; yeniden QR okutulmalı')}}); 
+sock.ev.on('groups.update',loadGroups);
+sock.ev.on('messages.upsert',async({messages,type})=>{if(type!=='notify'||!state.running)return;for(const m of messages){try{const jid=m.key.remoteJid;if(!jid?.endsWith('@g.us')||jid===state.target||!state.selected.includes(jid)||m.key.fromMe)continue;const body=m.message?.conversation||m.message?.extendedTextMessage?.text||m.message?.imageMessage?.caption||m.message?.videoMessage?.caption||'';if(!body.trim())continue;state.counts.received++;const normalized=clean(body),h=hash(normalized);if(state.seen.some(x=>x.hash===h)){state.counts.duplicates++;log('duplicate','Aynı ilan tekrarlandı',groups.find(g=>g.id===jid)?.name||jid);continue}
+const near=state.seen.find(x=>similarity(x.text,body)>=0.86);if(near){state.counts.duplicates++;log('review','Benzer ilan kontrol için atlandı',groups.find(g=>g.id===jid)?.name||jid);continue}
+const source=groups.find(g=>g.id===jid)?.name||jid;const route=body.split('\n').map(x=>x.trim()).filter(Boolean).slice(0,5).join('\n');
+const out='✦ DGN ONLINE ✦\n\n'+route+'\n\nİŞİN ÇEKİLDİĞİ GRUP\n'+source+'\n\nAKILLI İŞ DAĞITIM AĞI';
+await sock.sendMessage(state.target,{text:out});state.seen.unshift({hash:h,text:body,at:Date.now(),source});state.seen=state.seen.slice(0,5000);state.counts.forwarded++;log('sent',route,source);await save();
+}catch(e){log('error',e.message)}}});}catch(e){sock=null;waStatus='Hata: '+e.message;log('error',e.message)}finally{busy=false}}
+app.get('/api/health',(q,r)=>r.json({ok:true,brand:'DGN ONLINE'}));
+app.post('/api/login',(q,r)=>{if(!process.env.ADMIN_PASSWORD)return r.status(503).json({error:'Şifre henüz ayarlanmamış'});r.status(q.body.password===process.env.ADMIN_PASSWORD?200:401).json({ok:q.body.password===process.env.ADMIN_PASSWORD})});
+app.use('/api',auth);
+app.get('/api/state',(q,r)=>r.json({status:waStatus,qr:qrData,groups,selected:state.selected,target:state.target,running:state.running,counts:state.counts,history:state.history.slice(0,100)}));
+app.post('/api/connect',async(q,r)=>{startWA().catch(()=>{});r.json({ok:true})});
+app.post('/api/refresh',async(q,r)=>{await loadGroups();r.json({groups})});
+app.post('/api/selection',async(q,r)=>{state.selected=Array.isArray(q.body.selected)?q.body.selected.filter(x=>groups.some(g=>g.id===x)):[];await save();r.json({ok:true})});
+app.post('/api/target',async(q,r)=>{const id=q.body.target;if(id&&!groups.some(g=>g.id===id))return r.status(400).json({error:'Hedef grup bulunamadı'});state.target=id||'';await save();r.json({ok:true})});
+app.post('/api/run',async(q,r)=>{if(q.body.running&&(!sock||!state.target||!state.selected.length))return r.status(400).json({error:'WhatsApp, hedef grup ve kaynak gruplar hazır olmalı'});state.running=!!q.body.running;await save();r.json({running:state.running})});
+app.post('/api/logout',async(q,r)=>{state.running=false;await save();try{await sock?.logout()}catch{}sock=null;qrData=null;waStatus='Oturum kapatıldı';r.json({ok:true})});
+app.listen(PORT,'0.0.0.0',()=>console.log('DGN ONLINE listening on '+PORT));
