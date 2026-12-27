@@ -10,7 +10,7 @@ const app=express(); app.use(express.json({limit:'1mb'})); app.use(express.stati
 const PORT=process.env.PORT||3000, DATA=process.env.DATA_DIR||'/data';
 await fs.mkdir(DATA,{recursive:true});
 const file=path.join(DATA,'state.json');
-const blank={selected:[],target:'',running:false,groups:[],seen:[],history:[],counts:{received:0,forwarded:0,duplicates:0,filtered:0}};
+const blank={selected:[],target:'',running:false,groups:[],seen:[],history:[],senderPhones:{},counts:{received:0,forwarded:0,duplicates:0,filtered:0}};
 let state; try{state={...blank,...JSON.parse(await fs.readFile(file,'utf8'))}}catch{state=structuredClone(blank)}
 let sock=null,qrData=null,waStatus='Bağlı değil',groups=Array.isArray(state.groups)?state.groups:[],busy=false;
 const save=async()=>{state.groups=groups;await fs.writeFile(file,JSON.stringify(state,null,2))};
@@ -134,32 +134,55 @@ function extractBody(message){
  const m=unwrapMessage(message);
  return {msg:m,body:m.conversation||m.extendedTextMessage?.text||m.imageMessage?.caption||m.videoMessage?.caption||m.documentMessage?.caption||m.documentWithCaptionMessage?.message?.documentMessage?.caption||m.buttonsResponseMessage?.selectedDisplayText||m.listResponseMessage?.title||''};
 }
+function phoneJid(value){
+ const jid=String(value||'').trim();
+ const domain=jid.split('@')[1]||'';
+ if(domain!=='s.whatsapp.net'&&domain!=='c.us')return '';
+ const digits=jid.split('@')[0].split(':')[0].replace(/\D/g,'');
+ return digits.length>=10&&digits.length<=15?'+'+digits:'';
+}
+function rememberSenderMapping(lidValue,pnValue){
+ const lid=String(lidValue||'').trim(), pn=String(pnValue||'').trim();
+ if(!lid.endsWith('@lid'))return false;
+ const phone=phoneJid(pn);
+ if(!phone)return false;
+ state.senderPhones={...(state.senderPhones||{}),[lid]:phone};
+ return true;
+}
 async function extractSenderPhone(message){
  const key=message?.key||{};
- // Baileys 7 may expose the sender's phone JID separately from their LID.
- const candidates=[key.senderPn,key.participantAlt,key.remoteJidAlt,key.participant,message?.participant];
- const toPhone=value=>{
-  const jid=String(value||'');
-  const domain=jid.split('@')[1]||'';
-  if(domain!=='s.whatsapp.net'&&domain!=='c.us')return '';
-  // Device-scoped JIDs can look like 905xxxxxxxxx:12@s.whatsapp.net.
-  const digits=jid.split('@')[0].split(':')[0].replace(/\D/g,'');
-  return digits.length>=10&&digits.length<=15?'+'+digits:'';
- };
- for(const value of candidates){const phone=toPhone(value);if(phone)return phone;}
- // If WhatsApp supplied only a LID, try Baileys' cached LID -> phone mapping.
+ // First use every phone-number field Baileys may provide on group-message keys.
+ const candidates=[key.senderPn,key.participantPn,key.participantAlt,key.remoteJidAlt,key.participant,message?.participant];
+ for(const value of candidates){const phone=phoneJid(value);if(phone)return phone;}
+ // Some contacts expose only a LID on the message. Reuse mappings learned from
+ // contacts.upsert / lid-mapping.update before consulting Baileys' auth store.
  const lids=[key.participant,key.participantAlt,message?.participant].filter(x=>String(x||'').endsWith('@lid'));
  for(const lid of lids){
+  const remembered=phoneJid(state.senderPhones?.[String(lid)]);
+  if(remembered)return remembered;
   try{
    const mapped=await sock?.signalRepository?.lidMapping?.getPNForLID(String(lid));
-   const phone=toPhone(mapped);
-   if(phone)return phone;
+   const phone=phoneJid(mapped);
+   if(phone){rememberSenderMapping(lid,mapped);await save();return phone;}
   }catch(e){log('warning','Gönderen numarası LID eşlemesinden çözülemedi');}
  }
  return '';
 }
+function ingestContactMappings(items){
+ let changed=false;
+ for(const c of Array.isArray(items)?items:[]){
+  const id=String(c?.id||c?.jid||'');
+  if(id.endsWith('@lid')&&c?.phoneNumber)changed=rememberSenderMapping(id,c.phoneNumber)||changed;
+  if(String(c?.lid||'').endsWith('@lid')&&id.includes('@s.whatsapp.net'))changed=rememberSenderMapping(c.lid,id)||changed;
+  if(String(c?.lid||'').endsWith('@lid')&&c?.phoneNumber)changed=rememberSenderMapping(c.lid,c.phoneNumber)||changed;
+ }
+ return changed;
+}
 async function resolveGroupName(id){const cached=String(groups.find(g=>g.id===id)?.name||state.groupNames?.[id]||'').trim();if(cached&&cached!==id)return cached;try{const meta=await sock?.groupMetadata(id);const name=String(meta?.subject||'').trim();if(name){state.groupNames={...(state.groupNames||{}),[id]:name};groups=groups.map(g=>g.id===id?{...g,name}:g);await save();return name;}}catch(e){log('warning','Kaynak grup adı alınamadı; ilan adı beklemeden işlenecek: '+e.message)}return 'Kaynak grup (adı alınamadı)';}
 async function startWA(){if(busy||sock)return;busy=true;waStatus='Bağlantı kuruluyor';log('system','WhatsApp bağlantısı başlatılıyor; kayıtlı oturum korunuyor');try{const {state:creds,saveCreds}=await useMultiFileAuthState(path.join(DATA,'auth'));sock=makeWASocket({auth:creds,logger:pino({level:'silent'}),printQRInTerminal:false,browser:['DGN ONLINE','Chrome','1.0.0'],syncFullHistory:true,markOnlineOnConnect:false});sock.ev.on('creds.update',saveCreds);
+sock.ev.on('contacts.upsert',async contacts=>{if(ingestContactMappings(contacts)){await save();log('system','WhatsApp kişi listesinden gönderen numara eşleşmeleri kaydedildi')}});
+sock.ev.on('contacts.update',async contacts=>{if(ingestContactMappings(contacts)){await save();log('system','Güncellenen WhatsApp kişi eşleşmeleri kaydedildi')}});
+sock.ev.on('lid-mapping.update',async mappings=>{let changed=false;for(const item of Array.isArray(mappings)?mappings:[]){changed=rememberSenderMapping(item?.lid,item?.pn)||changed;}if(changed){await save();log('system','WhatsApp LID-numara eşleşmeleri kalıcı kaydedildi')}});
 sock.ev.on('connection.update',async u=>{if(u.connection||u.qr||u.lastDisconnect){const code=u.lastDisconnect?.error?.output?.statusCode;log('connection','Bağlantı olayı: '+(u.connection||'durum güncellemesi')+(u.qr?' / QR üretildi':'')+(code?' / kod='+code:''));}if(u.qr){qrData=await QRCode.toDataURL(u.qr);waStatus='QR kodu bekleniyor'}if(u.connection==='open'){qrData=null;waStatus='WhatsApp bağlı';const selectedCount=(state.selected||[]).length;if(state.target&&selectedCount){state.running=true;await save();log('system','Kayıtlı hedef ve kaynak gruplar korundu; dağıtım otomatik başlatıldı (seçili='+selectedCount+')')}else{state.running=false;await save();log('warning','Dağıtım başlamadı: hedef grup veya seçili kaynak grup ayarı eksik')}log('system','WhatsApp bağlantısı kuruldu')}if(u.connection==='close'){waStatus='Bağlantı kesildi';sock=null;qrData=null;const code=u.lastDisconnect?.error?.output?.statusCode;if(code!==DisconnectReason.loggedOut)setTimeout(()=>startWA().catch(()=>{}),5000);else log('error','Oturum kapandı; yeniden QR okutulmalı')}}); 
 sock.ev.on('groups.update',async updates=>{try{for(const item of updates||[]){const id=String(item?.id||'');if(!id.endsWith('@g.us'))continue;const name=String(item?.subject||'').trim();if(!name)continue;state.groupNames={...(state.groupNames||{}),[id]:name};const at=groups.findIndex(g=>g.id===id);if(at>=0)groups[at]={...groups[at],name};else groups.push({id,name});}groups.sort((a,b)=>a.name.localeCompare(b.name,'tr'));await save();}catch(e){log('warning','Grup güncellemesi kaydedilemedi: '+e.message)}});
 sock.ev.on('messages.upsert',async({messages,type})=>{
