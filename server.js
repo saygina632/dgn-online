@@ -134,6 +134,19 @@ function extractBody(message){
  const m=unwrapMessage(message);
  return {msg:m,body:m.conversation||m.extendedTextMessage?.text||m.imageMessage?.caption||m.videoMessage?.caption||m.documentMessage?.caption||m.documentWithCaptionMessage?.message?.documentMessage?.caption||m.buttonsResponseMessage?.selectedDisplayText||m.listResponseMessage?.title||''};
 }
+function extractSenderPhone(message){
+ const key=message?.key||{};
+ // Prefer the phone-number JID when Baileys exposes both a LID and its phone-number form.
+ const candidates=[key.participantAlt,key.participant,message?.participant];
+ for(const value of candidates){
+  const jid=String(value||'');
+  const domain=jid.split('@')[1]||'';
+  if(domain!=='s.whatsapp.net'&&domain!=='c.us')continue;
+  const digits=jid.split('@')[0].replace(/\D/g,'');
+  if(digits.length>=10&&digits.length<=15)return '+'+digits;
+ }
+ return '';
+}
 async function resolveGroupName(id){const cached=String(groups.find(g=>g.id===id)?.name||state.groupNames?.[id]||'').trim();if(cached&&cached!==id)return cached;try{const meta=await sock?.groupMetadata(id);const name=String(meta?.subject||'').trim();if(name){state.groupNames={...(state.groupNames||{}),[id]:name};groups=groups.map(g=>g.id===id?{...g,name}:g);await save();return name;}}catch(e){log('warning','Kaynak grup adı alınamadı; ilan adı beklemeden işlenecek: '+e.message)}return 'Kaynak grup (adı alınamadı)';}
 async function startWA(){if(busy||sock)return;busy=true;waStatus='Bağlantı kuruluyor';log('system','WhatsApp bağlantısı başlatılıyor; kayıtlı oturum korunuyor');try{const {state:creds,saveCreds}=await useMultiFileAuthState(path.join(DATA,'auth'));sock=makeWASocket({auth:creds,logger:pino({level:'silent'}),printQRInTerminal:false,browser:['DGN ONLINE','Chrome','1.0.0'],syncFullHistory:true,markOnlineOnConnect:false});sock.ev.on('creds.update',saveCreds);
 sock.ev.on('connection.update',async u=>{if(u.connection||u.qr||u.lastDisconnect){const code=u.lastDisconnect?.error?.output?.statusCode;log('connection','Bağlantı olayı: '+(u.connection||'durum güncellemesi')+(u.qr?' / QR üretildi':'')+(code?' / kod='+code:''));}if(u.qr){qrData=await QRCode.toDataURL(u.qr);waStatus='QR kodu bekleniyor'}if(u.connection==='open'){qrData=null;waStatus='WhatsApp bağlı';const selectedCount=(state.selected||[]).length;if(state.target&&selectedCount){state.running=true;await save();log('system','Kayıtlı hedef ve kaynak gruplar korundu; dağıtım otomatik başlatıldı (seçili='+selectedCount+')')}else{state.running=false;await save();log('warning','Dağıtım başlamadı: hedef grup veya seçili kaynak grup ayarı eksik')}log('system','WhatsApp bağlantısı kuruldu')}if(u.connection==='close'){waStatus='Bağlantı kesildi';sock=null;qrData=null;const code=u.lastDisconnect?.error?.output?.statusCode;if(code!==DisconnectReason.loggedOut)setTimeout(()=>startWA().catch(()=>{}),5000);else log('error','Oturum kapandı; yeniden QR okutulmalı')}}); 
@@ -165,7 +178,9 @@ sock.ev.on('messages.upsert',async({messages,type})=>{
    const near=state.seen.find(x=>sameJob(x.text,body));
    if(near){state.counts.duplicates++;log('review','Benzer ilan kontrol için atlandı',source);continue}
    const route=String(body).replace(/\r\n?/g,'\n').split('\n').map(x=>x.trim()).filter(Boolean).slice(0,5).join('\n');
-   const out='✦ DGN ONLINE ✦\n\n'+route+'\n\nKAYNAK GRUP\n'+source+'\n\nDOĞRU İŞ, DOĞRU GRUP';
+   const contact=extractSenderPhone(m);
+   const contactLine=contact?'İLETİŞİM\n📞 '+contact:'İLETİŞİM\nNumara alınamadı';
+   const out='✦ DGN ONLINE ✦\n\n'+route+'\n\nKAYNAK GRUP\n'+source+'\n\n'+contactLine+'\n\nDOĞRU İŞ, DOĞRU GRUP';
    const reservation={hash:h,text:body,at:Date.now(),source,pending:true};
    state.seen.unshift(reservation);state.seen=state.seen.slice(0,5000);await save();
    try{await sock.sendMessage(state.target,{text:out});reservation.pending=false;state.counts.forwarded++;log('sent',route,source);await save()}
