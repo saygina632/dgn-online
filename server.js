@@ -32,8 +32,8 @@ function isJobAd(s){
  ];
  // Yanıt/sohbet mesajları sayı ve "iş" kelimesi taşısa bile ilan değildir.
  const replyPatterns=[
-  /\b(biri|birisi)\b.{0,45}\b(aldi|almis|kapti)\b/,
-  /\b(sonra|ardindan|tekrar|yeniden)\b.{0,45}\b(atildi|paylasildi|gonderildi|yayinlandi)\b/,
+  /\b(biri|birisi)\b.{0,45}\b(aldi|aldı|almis|almış|kapti|kaptı)\b/,
+  /\b(sonra|ardindan|tekrar|yeniden)\b.{0,45}\b(atildi|atıldı|paylasildi|paylaşıldı|gonderildi|yayinlandi)\b/,
   /\b(donuyor|donup duruyor)\b/
  ];
  if(replyPatterns.some(re=>re.test(t)))return false;
