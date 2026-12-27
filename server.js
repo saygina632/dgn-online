@@ -134,16 +134,27 @@ function extractBody(message){
  const m=unwrapMessage(message);
  return {msg:m,body:m.conversation||m.extendedTextMessage?.text||m.imageMessage?.caption||m.videoMessage?.caption||m.documentMessage?.caption||m.documentWithCaptionMessage?.message?.documentMessage?.caption||m.buttonsResponseMessage?.selectedDisplayText||m.listResponseMessage?.title||''};
 }
-function extractSenderPhone(message){
+async function extractSenderPhone(message){
  const key=message?.key||{};
- // Prefer the phone-number JID when Baileys exposes both a LID and its phone-number form.
- const candidates=[key.participantAlt,key.participant,message?.participant];
- for(const value of candidates){
+ // Baileys 7 may expose the sender's phone JID separately from their LID.
+ const candidates=[key.senderPn,key.participantAlt,key.remoteJidAlt,key.participant,message?.participant];
+ const toPhone=value=>{
   const jid=String(value||'');
   const domain=jid.split('@')[1]||'';
-  if(domain!=='s.whatsapp.net'&&domain!=='c.us')continue;
-  const digits=jid.split('@')[0].replace(/\D/g,'');
-  if(digits.length>=10&&digits.length<=15)return '+'+digits;
+  if(domain!=='s.whatsapp.net'&&domain!=='c.us')return '';
+  // Device-scoped JIDs can look like 905xxxxxxxxx:12@s.whatsapp.net.
+  const digits=jid.split('@')[0].split(':')[0].replace(/\D/g,'');
+  return digits.length>=10&&digits.length<=15?'+'+digits:'';
+ };
+ for(const value of candidates){const phone=toPhone(value);if(phone)return phone;}
+ // If WhatsApp supplied only a LID, try Baileys' cached LID -> phone mapping.
+ const lids=[key.participant,key.participantAlt,message?.participant].filter(x=>String(x||'').endsWith('@lid'));
+ for(const lid of lids){
+  try{
+   const mapped=await sock?.signalRepository?.lidMapping?.getPNForLID(String(lid));
+   const phone=toPhone(mapped);
+   if(phone)return phone;
+  }catch(e){log('warning','Gönderen numarası LID eşlemesinden çözülemedi');}
  }
  return '';
 }
@@ -178,7 +189,7 @@ sock.ev.on('messages.upsert',async({messages,type})=>{
    const near=state.seen.find(x=>sameJob(x.text,body));
    if(near){state.counts.duplicates++;log('review','Benzer ilan kontrol için atlandı',source);continue}
    const route=String(body).replace(/\r\n?/g,'\n').split('\n').map(x=>x.trim()).filter(Boolean).slice(0,5).join('\n');
-   const contact=extractSenderPhone(m);
+   const contact=await extractSenderPhone(m);
    const contactLine=contact?'İLETİŞİM\n📞 '+contact:'İLETİŞİM\nNumara alınamadı';
    const out='✦ DGN ONLINE ✦\n\n'+route+'\n\nKAYNAK GRUP\n'+source+'\n\n'+contactLine+'\n\nDOĞRU İŞ, DOĞRU GRUP';
    const reservation={hash:h,text:body,at:Date.now(),source,pending:true};
