@@ -26,10 +26,17 @@ function isJobAd(s){
  const chatPatterns=[
   /\b(arkadaslar|beyler|abicim)\b/,
   /\b(fiyatlari|fiyatlar|kmden)\b/,
-  /\b(git gide|geri cek|dusuruyor|atiyor|atiliyor)\b/,
+  /\b(git gide|geri cek|dusuruyor|atiyor|atiliyor|atildi)\b/,
   /\b(ne yapiyoruz|sizce|bence|neden|niye|tartisma|sohbet)\b/,
   /\b(mi|mu|miyiz|muyuz)\b/
  ];
+ // Yanıt/sohbet mesajları sayı ve "iş" kelimesi taşısa bile ilan değildir.
+ const replyPatterns=[
+  /\b(biri|birisi)\b.{0,45}\b(aldi|almis|kapti)\b/,
+  /\b(sonra|ardindan|tekrar|yeniden)\b.{0,45}\b(atildi|paylasildi|gonderildi|yayinlandi)\b/,
+  /\b(donuyor|donup duruyor)\b/
+ ];
+ if(replyPatterns.some(re=>re.test(t)))return false;
  const chatHits=chatPatterns.filter(re=>re.test(t)).length;
  const explicitDiscussion=/fiyatlar.{0,45}(geri cek|dus|at)|ne yapiyoruz.{0,70}fiyat|fiyat.{0,50}(tartis|konus)/.test(t);
  if(explicitDiscussion || (chatHits>=2 && raw.length>65))return false;
