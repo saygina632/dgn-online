@@ -32,6 +32,18 @@ catch{
   console.log('[DGN] state.json bozuk bulundu; son sağlam yedek geri yüklendi');
  }catch{state=structuredClone(blank);console.error('[DGN] state.json okunamadı ve sağlam yedek yok; WhatsApp oturumu korunur, grup/hedef ayarları yeniden seçilmelidir');}
 }
+if(!Array.isArray(state.selected)||!state.selected.length||!state.target){
+ try{
+  const backup={...blank,...JSON.parse(await fs.readFile(file+'.bak','utf8'))};
+  if(Array.isArray(backup.selected)&&backup.selected.length&&backup.target){
+   state.selected=backup.selected;
+   state.target=backup.target;
+   if(Array.isArray(backup.groups)&&backup.groups.length)state.groups=backup.groups;
+   state.running=false;
+   console.log('[DGN] boş ana durum bulundu; sağlam yedekten '+backup.selected.length+' kaynak grup ve hedef ayarı geri alındı');
+  }
+ }catch{}
+}
 let sock=null,qrData=null,waStatus='Bağlı değil',groups=Array.isArray(state.groups)?state.groups:[],busy=false;
 // Disk acil bakımı: ilan geçmişi ve eski mükerrer kayıtları silinir; WhatsApp oturumu,
 // kaynak/hedef grup ayarları ve gönderen eşleşmeleri korunur.
@@ -138,7 +150,7 @@ async function prepareAuthStorage(){
    for(let attempt=1;attempt<=3&&!completed;attempt++){
     try{
      await fs.rm(archivePath,{force:true});
-     await tar.c({gzip:true,file:archivePath,cwd:AUTH_DIR},['.']);
+     await tar.c({gzip:true,file:archivePath,cwd:AUTH_DIR,strict:false},['.']);
      const bytes=await fs.readFile(archivePath);
      await archiveS3.send(new PutObjectCommand({Bucket:archiveBucket,Key:archiveKey,Body:bytes,ContentType:'application/gzip'}));
      console.log('[DGN] WhatsApp oturum arşivi güncellendi; bayt='+bytes.length);
@@ -344,7 +356,7 @@ function ingestContactMappings(items){
  return changed;
 }
 async function resolveGroupName(id){const cached=String(groups.find(g=>g.id===id)?.name||state.groupNames?.[id]||'').trim();if(cached&&cached!==id)return cached;try{const meta=await sock?.groupMetadata(id);const name=String(meta?.subject||'').trim();if(name){state.groupNames={...(state.groupNames||{}),[id]:name};groups=groups.map(g=>g.id===id?{...g,name}:g);await save();return name;}}catch(e){log('warning','Kaynak grup adı alınamadı; ilan adı beklemeden işlenecek: '+e.message)}return 'Kaynak grup (adı alınamadı)';}
-async function startWA(){if(busy||sock)return;busy=true;waStatus='Bağlantı kuruluyor';log('system','WhatsApp bağlantısı başlatılıyor; kayıtlı oturum korunuyor');try{const {state:creds,saveCreds}=await useMultiFileAuthState(AUTH_DIR);sock=makeWASocket({auth:creds,logger:pino({level:'silent'}),printQRInTerminal:false,browser:['DGN ONLINE','Chrome','1.0.0'],syncFullHistory:true,markOnlineOnConnect:false});sock.ev.on('creds.update',async()=>{await saveCreds();syncAuthToArchive().catch(e=>console.error('[DGN] oturum yedek tetikleme hatası:',e.message));});
+async function startWA(){if(busy||sock)return;busy=true;waStatus='Bağlantı kuruluyor';log('system','WhatsApp bağlantısı başlatılıyor; kayıtlı oturum korunuyor');try{const {state:creds,saveCreds}=await useMultiFileAuthState(AUTH_DIR);sock=makeWASocket({auth:creds,logger:pino({level:'silent'}),printQRInTerminal:false,browser:['DGN ONLINE','Chrome','1.0.0'],syncFullHistory:true,markOnlineOnConnect:false});sock.ev.on('creds.update',saveCreds);
 sock.ev.on('contacts.upsert',async contacts=>{if(ingestContactMappings(contacts)){await save();log('system','WhatsApp kişi listesinden gönderen numara eşleşmeleri kaydedildi')}});
 sock.ev.on('contacts.update',async contacts=>{if(ingestContactMappings(contacts)){await save();log('system','Güncellenen WhatsApp kişi eşleşmeleri kaydedildi')}});
 sock.ev.on('lid-mapping.update',async mappings=>{let changed=false;for(const item of Array.isArray(mappings)?mappings:[]){changed=rememberSenderMapping(item?.lid,item?.pn)||changed;}if(changed){await save();log('system','WhatsApp LID-numara eşleşmeleri kalıcı kaydedildi')}});
