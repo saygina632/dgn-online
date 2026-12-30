@@ -222,9 +222,8 @@ sock.ev.on('messages.upsert',async({messages,type})=>{
    const near=state.seen.find(x=>sameJob(x.text,body));
    if(near){state.counts.duplicates++;log('review','Benzer ilan kontrol için atlandı',source);continue}
    const route=String(body).replace(/\r\n?/g,'\n').split('\n').map(x=>x.trim()).filter(Boolean).slice(0,5).join('\n');
-   const contact=await extractSenderPhone(m);
-   const contactLine=contact?'İLETİŞİM\n📞 '+contact:'İLETİŞİM\nNumara alınamadı';
-   const out='✦ DGN ONLINE ✦\n\n'+route+'\n\nKAYNAK GRUP\n'+source+'\n\n'+contactLine+'\n\nDOĞRU İŞ, DOĞRU GRUP';
+   // İlanlarda telefon numarası paylaşımı kapalı: yanlış/eksik numara aktarımını önle.
+   const out='✦ DGN ONLINE ✦\n\n'+route+'\n\nKAYNAK GRUP\n'+source+'\n\nDOĞRU İŞ, DOĞRU GRUP';
    const reservation={hash:h,text:body,at:Date.now(),source,pending:true};
    state.seen.unshift(reservation);state.seen=state.seen.slice(0,5000);await save();
    try{await sock.sendMessage(state.target,{text:out});reservation.pending=false;state.counts.forwarded++;log('sent',route,source);await save()}
