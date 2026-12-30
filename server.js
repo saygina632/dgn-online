@@ -135,10 +135,15 @@ function extractBody(message){
  return {msg:m,body:m.conversation||m.extendedTextMessage?.text||m.imageMessage?.caption||m.videoMessage?.caption||m.documentMessage?.caption||m.documentWithCaptionMessage?.message?.documentMessage?.caption||m.buttonsResponseMessage?.selectedDisplayText||m.listResponseMessage?.title||''};
 }
 function phoneJid(value){
- const jid=String(value||'').trim();
- const domain=jid.split('@')[1]||'';
- if(domain!=='s.whatsapp.net'&&domain!=='c.us')return '';
- const digits=jid.split('@')[0].split(':')[0].replace(/\D/g,'');
+ const raw=String(value||'').trim();
+ if(!raw)return '';
+ const parts=raw.split('@');
+ if(parts.length>1&&parts[1]!=='s.whatsapp.net'&&parts[1]!=='c.us')return '';
+ const number=parts[0].split(':')[0];
+ // Baileys may expose a PN as a WhatsApp JID or as a plain international
+ // phone number (notably contact.phoneNumber / lidMapping payloads).
+ if(!parts[1]&&!/^\+?[\d\s().-]{10,20}$/.test(number))return '';
+ const digits=number.replace(/\D/g,'');
  return digits.length>=10&&digits.length<=15?'+'+digits:'';
 }
 function rememberSenderMapping(lidValue,pnValue){
@@ -170,11 +175,16 @@ async function extractSenderPhone(message){
 }
 function ingestContactMappings(items){
  let changed=false;
- for(const c of Array.isArray(items)?items:[]){
-  const id=String(c?.id||c?.jid||'');
-  if(id.endsWith('@lid')&&c?.phoneNumber)changed=rememberSenderMapping(id,c.phoneNumber)||changed;
-  if(String(c?.lid||'').endsWith('@lid')&&id.includes('@s.whatsapp.net'))changed=rememberSenderMapping(c.lid,id)||changed;
-  if(String(c?.lid||'').endsWith('@lid')&&c?.phoneNumber)changed=rememberSenderMapping(c.lid,c.phoneNumber)||changed;
+ const list=Array.isArray(items)?items:(items&&typeof items==='object'?[items]:[]);
+ for(const c of list){
+  const id=String(c?.id||c?.jid||'').trim();
+  const lid=String(c?.lid||c?.lidJid||'').trim();
+  const pn=c?.phoneNumber||c?.pn||c?.phone||'';
+  if(id.endsWith('@lid')&&pn)changed=rememberSenderMapping(id,pn)||changed;
+  if(lid.endsWith('@lid')&&(id.includes('@s.whatsapp.net')||id.includes('@c.us')))changed=rememberSenderMapping(lid,id)||changed;
+  if(lid.endsWith('@lid')&&pn)changed=rememberSenderMapping(lid,pn)||changed;
+  // Some Baileys versions report the pair as {lid, pn}.
+  if(id.endsWith('@lid')&&c?.pn)changed=rememberSenderMapping(id,c.pn)||changed;
  }
  return changed;
 }
