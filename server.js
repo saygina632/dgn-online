@@ -113,17 +113,19 @@ function isJobAd(s){
 }
 function jobTokens(s){return [...new Set(clean(s).split(' ').filter(x=>x.length>2&&!['komisyon','acil','araniyor','is','var','lutfen'].includes(x)))];}
 function sameJob(a,b){
- const A=jobTokens(a),B=jobTokens(b);
- if(!A.length||!B.length)return false;
- // Sayı/fiyat/kapasite farklıysa ilanlar farklıdır. Rakamları metnin tamamından oku.
- const numsA=(String(a).match(/\d+/g)||[]).sort();
- const numsB=(String(b).match(/\d+/g)||[]).sort();
+ // Telefon numaralarını benzerlik hesabından çıkar; iletişim satırı değişse de aynı ilan tanınsın.
+ const stripPhones=s=>String(s||'').replace(/(?:\\+?\\d[\\d\\s().-]{8,}\\d)/g,' ');
+ const left=stripPhones(a),right=stripPhones(b);
+ const A=jobTokens(left),B=jobTokens(right);
+ if(A.length<5||B.length<5)return false;
+ // İlanın ücret/mesafe/kapasite rakamları farklıysa farklı ilan kabul et.
+ const numsA=(clean(left).match(/\\d+/g)||[]).sort();
+ const numsB=(clean(right).match(/\\d+/g)||[]).sort();
  if(numsA.join('|')!==numsB.join('|'))return false;
- // Rakam içermeyen ilanlarda yalnızca birebir metin eşleşmesi (hash) mükerrer sayılır.
- if(!numsA.length)return false;
  const common=A.filter(x=>B.includes(x)).length;
  const union=new Set([...A,...B]).size;
- return union>0&&common/union>=0.88;
+ // Küçük biçim/yazım farklarını yakala; kısa ve genel mesajları mükerrer sayma.
+ return union>=5&&common/union>=0.80;
 }
 const log=(type,text,source='')=>{const entry={id:Date.now()+Math.random(),at:new Date().toISOString(),type,text:String(text).slice(0,600),source};state.history.unshift(entry);state.history=state.history.slice(0,300);console.log('[DGN]',type,String(text).slice(0,240),source?'source='+String(source).slice(0,100):'')};
 process.on('unhandledRejection',reason=>{const message=reason instanceof Error?reason.stack||reason.message:String(reason);log('error','WhatsApp arka plan hatası yakalandı; servis kapatılmadı: '+message);save().catch(()=>{});});
