@@ -20,25 +20,35 @@ if(Array.isArray(state.seen)&&state.seen.length>500)state.seen=state.seen.slice(
 
 const save=async()=>{state.groups=groups;await fs.writeFile(file,JSON.stringify(state,null,2))};
 async function pruneRecoverableAuthBackups(){
- let removed=0,freed=0;
+ let removed=0,recovered=0,freed=0;
  const root=path.join(DATA,'auth');
- async function walk(dir){let entries=[];try{entries=await fs.readdir(dir,{withFileTypes:true})}catch{return}
+ async function walk(dir){
+  let entries=[];try{entries=await fs.readdir(dir,{withFileTypes:true})}catch{return}
   for(const ent of entries){const p=path.join(dir,ent.name);try{
    if(ent.isDirectory()){await walk(p);continue}
    if(!ent.isFile()||!p.endsWith('.json.bak'))continue;
    const primary=p.slice(0,-4);
-   const raw=await fs.readFile(primary,'utf8');
-   JSON.parse(raw);
-   const backupRaw=await fs.readFile(p,'utf8');
-   JSON.parse(backupRaw);
-   const st=await fs.stat(p);
-   await fs.unlink(p);
-   removed++;freed+=st.size;
+   let primaryValid=false;
+   try{JSON.parse(await fs.readFile(primary,'utf8'));primaryValid=true}catch{}
+   if(primaryValid){
+    const st=await fs.stat(p);
+    await fs.unlink(p);
+    removed++;freed+=st.size;
+    continue;
+   }
+   // Ana dosya eksik/bozuksa, yalnızca geçerli yedekten geri yükle.
+   try{
+    const backupRaw=await fs.readFile(p,'utf8');
+    JSON.parse(backupRaw);
+    let oldSize=0;try{oldSize=(await fs.stat(primary)).size;await fs.unlink(primary)}catch{}
+    await fs.rename(p,primary);
+    recovered++;freed+=oldSize;
+   }catch{}
   }catch{}}
  }
  await walk(root);
- console.log('[DGN] güvenli yedek temizliği: doğrulanmış ana dosyası bulunan auth yedekleri='+removed+', kazanılan bayt='+freed);
- return {removed,freed};
+ console.log('[DGN] güvenli auth bakımı: silinen gereksiz yedek='+removed+', yedekten kurtarılan anahtar='+recovered+', kazanılan bayt='+freed);
+ return {removed,recovered,freed};
 }
 async function prepareAuthStorage(){
  const legacy=path.join(DATA,'auth');
