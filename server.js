@@ -90,12 +90,28 @@ async function prepareAuthStorage(){
   return;
  }
  async function walk(root){
-  const out=[];
+  const paths=[];
   async function visit(dir){
    let entries=[];try{entries=await fs.readdir(dir,{withFileTypes:true})}catch{return}
-   for(const ent of entries){const p=path.join(dir,ent.name);if(ent.isDirectory())await visit(p);else if(ent.isFile()){const st=await fs.stat(p);out.push({path:p,relative:path.relative(root,p).split(path.sep).join('/'),size:st.size,mtime:st.mtimeMs});}}
+   const subdirs=[];
+   for(const ent of entries){
+    const p=path.join(dir,ent.name);
+    if(ent.isDirectory())subdirs.push(p);
+    else if(ent.isFile())paths.push({path:p,relative:path.relative(root,p).split(path.sep).join('/')});
+   }
+   for(const child of subdirs)await visit(child);
   }
-  await visit(root);return out;
+  await visit(root);
+  const out=[];
+  for(let i=0;i<paths.length;i+=128){
+   const batch=paths.slice(i,i+128);
+   const measured=await Promise.all(batch.map(async item=>{
+    const st=await fs.stat(item.path);
+    return {...item,size:st.size,mtime:st.mtimeMs};
+   }));
+   out.push(...measured);
+  }
+  return out;
  }
  async function listAuthObjects(){
   const out=[];let token;
