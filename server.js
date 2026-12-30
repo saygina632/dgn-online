@@ -5,10 +5,10 @@ import QRCode from 'qrcode';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import {S3Client,PutObjectCommand} from '@aws-sdk/client-s3';
+import {S3Client,PutObjectCommand,GetObjectCommand,ListObjectsV2Command} from '@aws-sdk/client-s3';
 
 const app=express(); app.use(express.json({limit:'1mb'})); app.use(express.static('public'));
-const PORT=process.env.PORT||3000, DATA=process.env.DATA_DIR||'/data', AUTH_DIR=process.env.AUTH_DIR||path.join(DATA,'auth');
+const PORT=process.env.PORT||3000, DATA=process.env.DATA_DIR||'/data', AUTH_DIR=process.env.AUTH_DIR||(process.env.ARCHIVE_S3_BUCKET?'/tmp/dgn-auth':path.join(DATA,'auth'));
 await fs.mkdir(DATA,{recursive:true});
 const archiveBucket=process.env.ARCHIVE_S3_BUCKET||'';
 const archiveS3=(process.env.ARCHIVE_S3_ENDPOINT&&process.env.ARCHIVE_S3_ACCESS_KEY_ID&&process.env.ARCHIVE_S3_SECRET_ACCESS_KEY)
@@ -79,36 +79,84 @@ async function pruneRecoverableAuthBackups(){
 }
 async function prepareAuthStorage(){
  const legacy=path.join(DATA,'auth');
- if(path.resolve(AUTH_DIR)===path.resolve(legacy))return;
  await fs.mkdir(AUTH_DIR,{recursive:true});
- const markerFile=path.join(AUTH_DIR,'.dgn-auth-migration-complete');
- async function stats(root){
-  let files=0,bytes=0;
-  async function walk(dir){
-   let entries=[];try{entries=await fs.readdir(dir,{withFileTypes:true})}catch{return}
-   for(const ent of entries){const p=path.join(dir,ent.name);if(ent.isDirectory())await walk(p);else if(ent.isFile()&&ent.name!=='.dgn-auth-migration-complete'){const st=await fs.stat(p);files++;bytes+=st.size;}}
-  }
-  await walk(root);return {files,bytes};
- }
- const source=await stats(legacy);
- if(!source.files)throw new Error('Eski WhatsApp oturum dosyaları bulunamadı; oturum başlatılmadı');
- let completed=false;
- try{
-  const saved=JSON.parse(await fs.readFile(markerFile,'utf8'));
-  const current=await stats(AUTH_DIR);
-  completed=saved.files===current.files&&saved.bytes===current.bytes&&current.files>0;
- }catch{}
- if(!completed){
-  const entries=await fs.readdir(AUTH_DIR,{withFileTypes:true});
-  for(const ent of entries)await fs.rm(path.join(AUTH_DIR,ent.name),{recursive:true,force:true});
+ if(!archiveS3||!archiveBucket){
+  if(path.resolve(AUTH_DIR)===path.resolve(legacy))return;
+  const sourceExists=await fs.stat(legacy).then(()=>true).catch(()=>false);
+  if(!sourceExists)throw new Error('WhatsApp oturumu için yerel veya harici yedek bulunamadı');
   await fs.cp(legacy,AUTH_DIR,{recursive:true,force:true});
-  const copied=await stats(AUTH_DIR);
-  if(copied.files!==source.files||copied.bytes!==source.bytes)throw new Error('Oturum kopyası doğrulanamadı; eski oturum dosyaları korundu');
-  await fs.writeFile(markerFile,JSON.stringify(copied));
-  console.log('[DGN] WhatsApp oturumu yeni kalıcı diske kopyalandı ve doğrulandı; eski dosyalar silinmedi');
- }else{
-  console.log('[DGN] WhatsApp oturumu yeni kalıcı diskte doğrulandı');
+  return;
  }
+ async function walk(root){
+  const out=[];
+  async function visit(dir){
+   let entries=[];try{entries=await fs.readdir(dir,{withFileTypes:true})}catch{return}
+   for(const ent of entries){const p=path.join(dir,ent.name);if(ent.isDirectory())await visit(p);else if(ent.isFile()){const st=await fs.stat(p);out.push({path:p,relative:path.relative(root,p).split(path.sep).join('/'),size:st.size,mtime:st.mtimeMs});}}
+  }
+  await visit(root);return out;
+ }
+ async function listAuthObjects(){
+  const out=[];let token;
+  do{
+   const page=await archiveS3.send(new ListObjectsV2Command({Bucket:archiveBucket,Prefix:'auth/',ContinuationToken:token}));
+   for(const item of page.Contents||[])if(item.Key&&item.Size!==undefined)out.push({key:item.Key,size:item.Size});
+   token=page.IsTruncated?page.NextContinuationToken:undefined;
+  }while(token);
+  return out;
+ }
+ const remote=await listAuthObjects();
+ const cache=new Map();
+ if(remote.length){
+  let total=0;
+  for(const item of remote){
+   const rel=item.key.slice(5);if(!rel||rel.includes('../'))continue;
+   const target=path.join(AUTH_DIR,...rel.split('/'));
+   await fs.mkdir(path.dirname(target),{recursive:true});
+   const obj=await archiveS3.send(new GetObjectCommand({Bucket:archiveBucket,Key:item.key}));
+   const bytes=Buffer.from(await obj.Body.transformToByteArray());
+   await fs.writeFile(target,bytes);
+   total+=bytes.length;
+   cache.set(rel,{size:bytes.length,mtime:(await fs.stat(target)).mtimeMs});
+  }
+  const expected=remote.reduce((n,x)=>n+x.size,0);
+  if(total!==expected)throw new Error('Harici WhatsApp oturumu doğrulanamadı; eski oturum dosyaları korunuyor');
+  console.log('[DGN] WhatsApp oturumu ayrı nesne deposundan geri yüklendi; dosya='+remote.length+', bayt='+total);
+ }else{
+  const source=await walk(legacy);
+  if(!source.length)throw new Error('Eski WhatsApp oturum dosyaları bulunamadı; oturum başlatılmadı');
+  await fs.cp(legacy,AUTH_DIR,{recursive:true,force:true});
+  const copied=await walk(AUTH_DIR);
+  const localBytes=copied.reduce((n,x)=>n+x.size,0);
+  if(copied.length!==source.length||localBytes!==source.reduce((n,x)=>n+x.size,0))throw new Error('WhatsApp oturumu kopyası doğrulanamadı; eski oturum dosyaları korundu');
+  for(const item of copied){
+   const body=await fs.readFile(item.path);
+   await archiveS3.send(new PutObjectCommand({Bucket:archiveBucket,Key:'auth/'+item.relative,Body:body,ContentType:'application/json'}));
+   cache.set(item.relative,{size:item.size,mtime:item.mtime});
+  }
+  const check=await listAuthObjects();
+  const checkBytes=check.reduce((n,x)=>n+x.size,0);
+  if(check.length!==copied.length||checkBytes!==localBytes)throw new Error('WhatsApp oturumu harici depoya tam doğrulanamadı; eski dosyalar silinmedi');
+  await fs.rm(legacy,{recursive:true,force:true});
+  console.log('[DGN] WhatsApp oturumu ayrı depoya kopyalandı ve doğrulandı; eski kopya güvenli biçimde taşındı; dosya='+check.length+', bayt='+checkBytes);
+ }
+ let syncing=false;
+ const syncAuth=async()=>{
+  if(syncing)return;syncing=true;
+  try{
+   const current=await walk(AUTH_DIR),present=new Set();
+   for(const item of current){
+    present.add(item.relative);
+    const old=cache.get(item.relative);
+    if(old&&old.size===item.size&&old.mtime===item.mtime)continue;
+    const body=await fs.readFile(item.path);
+    await archiveS3.send(new PutObjectCommand({Bucket:archiveBucket,Key:'auth/'+item.relative,Body:body,ContentType:'application/json'}));
+    cache.set(item.relative,{size:item.size,mtime:item.mtime});
+   }
+   for(const key of [...cache.keys()])if(!present.has(key))cache.delete(key);
+  }catch(e){console.error('[DGN] WhatsApp oturumu harici yedekleme hatası:',e.message)}
+  finally{syncing=false}
+ };
+ setInterval(syncAuth,15000);
 }
 const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
 const clean=s=>String(s||'').toLocaleLowerCase('tr-TR').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/https?:\/\/\S+/g,' ').replace(/[^a-z0-9çğıöşü+\s]/gi,' ').replace(/\s+/g,' ').trim();
