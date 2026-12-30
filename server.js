@@ -124,14 +124,20 @@ async function prepareAuthStorage(){
  }else{
   const source=await walk(legacy);
   if(!source.length)throw new Error('Eski WhatsApp oturum dosyaları bulunamadı; oturum başlatılmadı');
+  console.log('[DGN] WhatsApp oturumu harici depoya hazırlanıyor; dosya='+source.length+', bayt='+source.reduce((n,x)=>n+x.size,0));
   await fs.cp(legacy,AUTH_DIR,{recursive:true,force:true});
   const copied=await walk(AUTH_DIR);
+  console.log('[DGN] WhatsApp oturumu geçici alana kopyalandı; dosya='+copied.length);
   const localBytes=copied.reduce((n,x)=>n+x.size,0);
   if(copied.length!==source.length||localBytes!==source.reduce((n,x)=>n+x.size,0))throw new Error('WhatsApp oturumu kopyası doğrulanamadı; eski oturum dosyaları korundu');
-  for(const item of copied){
-   const body=await fs.readFile(item.path);
-   await archiveS3.send(new PutObjectCommand({Bucket:archiveBucket,Key:'auth/'+item.relative,Body:body,ContentType:'application/json'}));
-   cache.set(item.relative,{size:item.size,mtime:item.mtime});
+  for(let i=0;i<copied.length;i+=8){
+   const batch=copied.slice(i,i+8);
+   await Promise.all(batch.map(async item=>{
+    const body=await fs.readFile(item.path);
+    await archiveS3.send(new PutObjectCommand({Bucket:archiveBucket,Key:'auth/'+item.relative,Body:body,ContentType:'application/json'}));
+    cache.set(item.relative,{size:item.size,mtime:item.mtime});
+   }));
+   console.log('[DGN] WhatsApp oturumu yedekleniyor; '+Math.min(i+batch.length,copied.length)+'/'+copied.length);
   }
   const check=await listAuthObjects();
   const checkBytes=check.reduce((n,x)=>n+x.size,0);
