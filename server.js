@@ -221,7 +221,13 @@ sock.ev.on('messages.upsert',async({messages,type})=>{
    if(state.seen.some(x=>x.hash===h)){state.counts.duplicates++;log('duplicate','Aynı ilan tekrarlandı',source);continue}
    const near=state.seen.find(x=>sameJob(x.text,body));
    if(near){state.counts.duplicates++;log('review','Benzer ilan kontrol için atlandı',source);continue}
-   const route=String(body).replace(/\r\n?/g,'\n').split('\n').map(x=>x.trim()).filter(Boolean).slice(0,5).join('\n');
+   // İletişim başlıklarını ve telefon numarası içeren satırları hiçbir koşulda aktarma.
+   const route=String(body).replace(/\r\n?/g,'\n').split('\n')
+    .map(x=>x.trim())
+    .filter(Boolean)
+    .filter(line=>!/(?:iletişim|iletisim|telefon|numara|whatsapp|contact|☎|📞)/i.test(line))
+    .filter(line=>{const digits=(line.match(/\d/g)||[]).length;return digits<10;})
+    .slice(0,5).join('\n');
    // İlanlarda telefon numarası paylaşımı kapalı: yanlış/eksik numara aktarımını önle.
    const out='✦ DGN ONLINE ✦\n\n'+route+'\n\nKAYNAK GRUP\n'+source+'\n\nDOĞRU İŞ, DOĞRU GRUP';
    const reservation={hash:h,text:body,at:Date.now(),source,pending:true};
