@@ -7,7 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 
 const app=express(); app.use(express.json({limit:'1mb'})); app.use(express.static('public'));
-const PORT=process.env.PORT||3000, DATA=process.env.DATA_DIR||'/data';
+const PORT=process.env.PORT||3000, DATA=process.env.DATA_DIR||'/data', AUTH_DIR=process.env.AUTH_DIR||path.join(DATA,'auth');
 await fs.mkdir(DATA,{recursive:true});
 const file=path.join(DATA,'state.json');
 const blank={selected:[],target:'',running:false,groups:[],seen:[],history:[],senderPhones:{},counts:{received:0,forwarded:0,duplicates:0,filtered:0}};
@@ -39,6 +39,39 @@ async function pruneRecoverableAuthBackups(){
  await walk(root);
  console.log('[DGN] güvenli yedek temizliği: doğrulanmış ana dosyası bulunan auth yedekleri='+removed+', kazanılan bayt='+freed);
  return {removed,freed};
+}
+async function prepareAuthStorage(){
+ const legacy=path.join(DATA,'auth');
+ if(path.resolve(AUTH_DIR)===path.resolve(legacy))return;
+ await fs.mkdir(AUTH_DIR,{recursive:true});
+ const markerFile=path.join(AUTH_DIR,'.dgn-auth-migration-complete');
+ async function stats(root){
+  let files=0,bytes=0;
+  async function walk(dir){
+   let entries=[];try{entries=await fs.readdir(dir,{withFileTypes:true})}catch{return}
+   for(const ent of entries){const p=path.join(dir,ent.name);if(ent.isDirectory())await walk(p);else if(ent.isFile()&&ent.name!=='.dgn-auth-migration-complete'){const st=await fs.stat(p);files++;bytes+=st.size;}}
+  }
+  await walk(root);return {files,bytes};
+ }
+ const source=await stats(legacy);
+ if(!source.files)throw new Error('Eski WhatsApp oturum dosyaları bulunamadı; oturum başlatılmadı');
+ let completed=false;
+ try{
+  const saved=JSON.parse(await fs.readFile(markerFile,'utf8'));
+  const current=await stats(AUTH_DIR);
+  completed=saved.files===current.files&&saved.bytes===current.bytes&&current.files>0;
+ }catch{}
+ if(!completed){
+  const entries=await fs.readdir(AUTH_DIR,{withFileTypes:true});
+  for(const ent of entries)await fs.rm(path.join(AUTH_DIR,ent.name),{recursive:true,force:true});
+  await fs.cp(legacy,AUTH_DIR,{recursive:true,force:true});
+  const copied=await stats(AUTH_DIR);
+  if(copied.files!==source.files||copied.bytes!==source.bytes)throw new Error('Oturum kopyası doğrulanamadı; eski oturum dosyaları korundu');
+  await fs.writeFile(markerFile,JSON.stringify(copied));
+  console.log('[DGN] WhatsApp oturumu yeni kalıcı diske kopyalandı ve doğrulandı; eski dosyalar silinmedi');
+ }else{
+  console.log('[DGN] WhatsApp oturumu yeni kalıcı diskte doğrulandı');
+ }
 }
 const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
 const clean=s=>String(s||'').toLocaleLowerCase('tr-TR').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/https?:\/\/\S+/g,' ').replace(/[^a-z0-9çğıöşü+\s]/gi,' ').replace(/\s+/g,' ').trim();
@@ -229,7 +262,7 @@ function ingestContactMappings(items){
  return changed;
 }
 async function resolveGroupName(id){const cached=String(groups.find(g=>g.id===id)?.name||state.groupNames?.[id]||'').trim();if(cached&&cached!==id)return cached;try{const meta=await sock?.groupMetadata(id);const name=String(meta?.subject||'').trim();if(name){state.groupNames={...(state.groupNames||{}),[id]:name};groups=groups.map(g=>g.id===id?{...g,name}:g);await save();return name;}}catch(e){log('warning','Kaynak grup adı alınamadı; ilan adı beklemeden işlenecek: '+e.message)}return 'Kaynak grup (adı alınamadı)';}
-async function startWA(){if(busy||sock)return;busy=true;waStatus='Bağlantı kuruluyor';log('system','WhatsApp bağlantısı başlatılıyor; kayıtlı oturum korunuyor');try{const {state:creds,saveCreds}=await useMultiFileAuthState(path.join(DATA,'auth'));sock=makeWASocket({auth:creds,logger:pino({level:'silent'}),printQRInTerminal:false,browser:['DGN ONLINE','Chrome','1.0.0'],syncFullHistory:true,markOnlineOnConnect:false});sock.ev.on('creds.update',saveCreds);
+async function startWA(){if(busy||sock)return;busy=true;waStatus='Bağlantı kuruluyor';log('system','WhatsApp bağlantısı başlatılıyor; kayıtlı oturum korunuyor');try{const {state:creds,saveCreds}=await useMultiFileAuthState(AUTH_DIR);sock=makeWASocket({auth:creds,logger:pino({level:'silent'}),printQRInTerminal:false,browser:['DGN ONLINE','Chrome','1.0.0'],syncFullHistory:true,markOnlineOnConnect:false});sock.ev.on('creds.update',saveCreds);
 sock.ev.on('contacts.upsert',async contacts=>{if(ingestContactMappings(contacts)){await save();log('system','WhatsApp kişi listesinden gönderen numara eşleşmeleri kaydedildi')}});
 sock.ev.on('contacts.update',async contacts=>{if(ingestContactMappings(contacts)){await save();log('system','Güncellenen WhatsApp kişi eşleşmeleri kaydedildi')}});
 sock.ev.on('lid-mapping.update',async mappings=>{let changed=false;for(const item of Array.isArray(mappings)?mappings:[]){changed=rememberSenderMapping(item?.lid,item?.pn)||changed;}if(changed){await save();log('system','WhatsApp LID-numara eşleşmeleri kalıcı kaydedildi')}});
@@ -287,4 +320,4 @@ app.post('/api/selection',async(q,r)=>{state.selected=Array.isArray(q.body.selec
 app.post('/api/target',async(q,r)=>{const id=q.body.target;if(id&&!groups.some(g=>g.id===id))return r.status(400).json({error:'Hedef grup bulunamadı'});state.target=id||'';await save();r.json({ok:true})});
 app.post('/api/run',async(q,r)=>{if(q.body.running&&(!sock||!state.target||!state.selected.length))return r.status(400).json({error:'WhatsApp, hedef grup ve kaynak gruplar hazır olmalı'});state.running=!!q.body.running;await save();r.json({running:state.running})});
 app.post('/api/logout',async(q,r)=>{state.running=false;await save();try{await sock?.logout()}catch{}sock=null;qrData=null;waStatus='Oturum kapatıldı';r.json({ok:true})});
-app.listen(PORT,'0.0.0.0',()=>{console.log('DGN ONLINE listening on '+PORT);setTimeout(async()=>{await pruneRecoverableAuthBackups();startWA().catch(e=>log('error','Otomatik WhatsApp bağlantısı: '+e.message))},1500)});
+app.listen(PORT,'0.0.0.0',()=>{console.log('DGN ONLINE listening on '+PORT);setTimeout(async()=>{try{await pruneRecoverableAuthBackups();await prepareAuthStorage();await startWA()}catch(e){log('error','Oturum depolama hazırlığı tamamlanamadı; eski WhatsApp oturumu korundu ve yeni oturum başlatılmadı: '+e.message)}},1500)});
