@@ -135,14 +135,26 @@ async function loadGroups(){
   const entries=Object.entries(all||{});
   if(!entries.length&&groups.length){log('warning','WhatsApp grup listesi boş döndü; kayıtlı liste korundu');return;}
   const known=state.groupNames||{};
-  const next=entries.map(([id,g])=>({id,name:String(g?.subject||known[id]||'').trim()}));
-  // Eksik/limitli WhatsApp grup listesi yanıtı seçili kaynakları silemez.
-  for(const g of next)if(g.name)known[g.id]=g.name;
-  state.groupNames=known;
-  const byId=new Map(next.map(g=>[g.id,{id:g.id,name:g.name||known[g.id]||g.id}]));
+  const next=entries.map(([id,g])=>({id,name:String(g?.subject||known[id]||groups.find(x=>x.id===id)?.name||'').trim()}));
+  // WhatsApp bazen grup listesini başlıksız döndürüyor; eksik adları tek tek metadata ile tamamla.
+  const byId=new Map(next.map(g=>[g.id,{id:g.id,name:g.name||g.id}]));
   for(const id of state.selected||[]){
    if(!byId.has(id))byId.set(id,{id,name:known[id]||groups.find(g=>g.id===id)?.name||id});
   }
+  const missing=[...byId.values()].filter(g=>!g.name||g.name===g.id);
+  for(let i=0;i<missing.length;i+=5){
+   await Promise.allSettled(missing.slice(i,i+5).map(async g=>{
+    const meta=await sock.groupMetadata(g.id);
+    const name=String(meta?.subject||'').trim();
+    if(name)g.name=name;
+   }));
+  }
+  // Bulunan tüm gerçek adları kalıcı önbelleğe al; çözülemeyenlerde eski adı koru.
+  for(const g of byId.values()){
+   if(g.name&&g.name!==g.id)known[g.id]=g.name;
+   else g.name=known[g.id]||groups.find(x=>x.id===g.id)?.name||g.id;
+  }
+  state.groupNames=known;
   groups=[...byId.values()].sort((a,b)=>a.name.localeCompare(b.name,'tr'));
   await save();
  }catch(e){log('error','Gruplar okunamadı: '+e.message)}
