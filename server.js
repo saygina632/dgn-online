@@ -101,17 +101,7 @@ async function prepareAuthStorage(){
    }
    for(const child of subdirs)await visit(child);
   }
-  await visit(root);
-  const out=[];
-  for(let i=0;i<paths.length;i+=128){
-   const batch=paths.slice(i,i+128);
-   const measured=await Promise.all(batch.map(async item=>{
-    const st=await fs.stat(item.path);
-    return {...item,size:st.size,mtime:st.mtimeMs};
-   }));
-   out.push(...measured);
-  }
-  return out;
+  await visit(root);return paths;
  }
  async function listAuthObjects(){
   const out=[];let token;
@@ -136,7 +126,7 @@ async function prepareAuthStorage(){
    const bytes=Buffer.from(await obj.Body.transformToByteArray());
    await fs.writeFile(target,bytes);
    total+=bytes.length;
-   cache.set(rel,{size:bytes.length,mtime:(await fs.stat(target)).mtimeMs});
+   cache.set(rel,{size:bytes.length,mtime:0});
   }
   const expected=remote.reduce((n,x)=>n+x.size,0);
   if(total!==expected)throw new Error('Harici WhatsApp oturumu doğrulanamadı; eski oturum dosyaları korunuyor');
@@ -150,14 +140,15 @@ async function prepareAuthStorage(){
   await fs.cp(legacy,AUTH_DIR,{recursive:true,force:true});
   const copied=await walk(AUTH_DIR);
   console.log('[DGN] WhatsApp oturumu geçici alana kopyalandı; dosya='+copied.length);
-  const localBytes=copied.reduce((n,x)=>n+x.size,0);
-  if(copied.length!==source.length||localBytes!==source.reduce((n,x)=>n+x.size,0))throw new Error('WhatsApp oturumu kopyası doğrulanamadı; eski oturum dosyaları korundu');
+  if(copied.length!==source.length)throw new Error('WhatsApp oturumu kopyası doğrulanamadı; eski oturum dosyaları korundu');
+  let localBytes=0;
   for(let i=0;i<copied.length;i+=8){
    const batch=copied.slice(i,i+8);
    await Promise.all(batch.map(async item=>{
     const body=await fs.readFile(item.path);
     await archiveS3.send(new PutObjectCommand({Bucket:archiveBucket,Key:'auth/'+item.relative,Body:body,ContentType:'application/json'}));
-    cache.set(item.relative,{size:item.size,mtime:item.mtime});
+    localBytes+=body.length;
+    cache.set(item.relative,{size:body.length,mtime:0});
    }));
    console.log('[DGN] WhatsApp oturumu yedekleniyor; '+Math.min(i+batch.length,copied.length)+'/'+copied.length);
   }
