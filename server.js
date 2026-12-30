@@ -5,10 +5,21 @@ import QRCode from 'qrcode';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {S3Client,PutObjectCommand} from '@aws-sdk/client-s3';
 
 const app=express(); app.use(express.json({limit:'1mb'})); app.use(express.static('public'));
 const PORT=process.env.PORT||3000, DATA=process.env.DATA_DIR||'/data', AUTH_DIR=process.env.AUTH_DIR||path.join(DATA,'auth');
 await fs.mkdir(DATA,{recursive:true});
+const archiveBucket=process.env.ARCHIVE_S3_BUCKET||'';
+const archiveS3=(process.env.ARCHIVE_S3_ENDPOINT&&process.env.ARCHIVE_S3_ACCESS_KEY_ID&&process.env.ARCHIVE_S3_SECRET_ACCESS_KEY)
+ ? new S3Client({region:process.env.ARCHIVE_S3_REGION||'auto',endpoint:process.env.ARCHIVE_S3_ENDPOINT,forcePathStyle:false,credentials:{accessKeyId:process.env.ARCHIVE_S3_ACCESS_KEY_ID,secretAccessKey:process.env.ARCHIVE_S3_SECRET_ACCESS_KEY}})
+ : null;
+async function archiveLogEntry(entry){
+ if(!archiveS3||!archiveBucket)return;
+ const day=String(entry.at||new Date().toISOString()).slice(0,10);
+ const key='logs/'+day+'/'+Date.now()+'-'+crypto.randomUUID()+'.json';
+ await archiveS3.send(new PutObjectCommand({Bucket:archiveBucket,Key:key,Body:JSON.stringify(entry),ContentType:'application/json'}));
+}
 const file=path.join(DATA,'state.json');
 const blank={selected:[],target:'',running:false,groups:[],seen:[],history:[],senderPhones:{},counts:{received:0,forwarded:0,duplicates:0,filtered:0}};
 let state;
@@ -186,7 +197,7 @@ function sameJob(a,b){
  // Küçük biçim/yazım farklarını yakala; kısa ve genel mesajları mükerrer sayma.
  return union>=5&&common/union>=0.80;
 }
-const log=(type,text,source='')=>{const entry={id:Date.now()+Math.random(),at:new Date().toISOString(),type,text:String(text).slice(0,600),source};state.history.unshift(entry);state.history=state.history.slice(0,300);console.log('[DGN]',type,String(text).slice(0,240),source?'source='+String(source).slice(0,100):'')};
+const log=(type,text,source='')=>{const entry={id:Date.now()+Math.random(),at:new Date().toISOString(),type,text:String(text).slice(0,600),source};state.history.unshift(entry);state.history=state.history.slice(0,300);archiveLogEntry(entry).catch(e=>console.error('[DGN] archive write failed:',e.message));console.log('[DGN]',type,String(text).slice(0,240),source?'source='+String(source).slice(0,100):'')};
 process.on('unhandledRejection',reason=>{const message=reason instanceof Error?reason.stack||reason.message:String(reason);log('error','WhatsApp arka plan hatası yakalandı; servis kapatılmadı: '+message);save().catch(()=>{});});
 const auth=(req,res,next)=>{const p=process.env.ADMIN_PASSWORD;if(!p)return res.status(503).json({error:'ADMIN_PASSWORD tanımlanmamış'});if(req.headers.authorization!=='Bearer '+p)return res.status(401).json({error:'Şifre hatalı'});next()};
 async function loadGroups(){
