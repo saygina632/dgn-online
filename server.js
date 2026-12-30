@@ -136,7 +136,7 @@ async function prepareAuthStorage(){
   const source=await walk(legacy);
   console.log('[DGN] yerel oturum dosyası sayısı='+source.length);
   if(!source.length)throw new Error('Eski WhatsApp oturum dosyaları bulunamadı; oturum başlatılmadı');
-  console.log('[DGN] WhatsApp oturumu harici depoya hazırlanıyor; dosya='+source.length+', bayt='+source.reduce((n,x)=>n+x.size,0));
+  console.log('[DGN] WhatsApp oturumu harici depoya hazırlanıyor; dosya='+source.length);
   await fs.cp(legacy,AUTH_DIR,{recursive:true,force:true});
   const copied=await walk(AUTH_DIR);
   console.log('[DGN] WhatsApp oturumu geçici alana kopyalandı; dosya='+copied.length);
@@ -165,11 +165,12 @@ async function prepareAuthStorage(){
    const current=await walk(AUTH_DIR),present=new Set();
    for(const item of current){
     present.add(item.relative);
+    const st=await fs.stat(item.path);
     const old=cache.get(item.relative);
-    if(old&&old.size===item.size&&old.mtime===item.mtime)continue;
+    if(old&&old.size===st.size&&old.mtime===st.mtimeMs)continue;
     const body=await fs.readFile(item.path);
     await archiveS3.send(new PutObjectCommand({Bucket:archiveBucket,Key:'auth/'+item.relative,Body:body,ContentType:'application/json'}));
-    cache.set(item.relative,{size:item.size,mtime:item.mtime});
+    cache.set(item.relative,{size:st.size,mtime:st.mtimeMs});
    }
    for(const key of [...cache.keys()])if(!present.has(key))cache.delete(key);
   }catch(e){console.error('[DGN] WhatsApp oturumu harici yedekleme hatası:',e.message)}
