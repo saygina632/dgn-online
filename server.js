@@ -78,8 +78,10 @@ async function pruneRecoverableAuthBackups(){
  return {removed,recovered,freed};
 }
 async function prepareAuthStorage(){
+ console.log('[DGN] ayrı WhatsApp oturum deposu hazırlığı başladı');
  const legacy=path.join(DATA,'auth');
  await fs.mkdir(AUTH_DIR,{recursive:true});
+ console.log('[DGN] oturum çalışma dizini hazır; S3='+(!!archiveS3)+', bucket='+(!!archiveBucket));
  if(!archiveS3||!archiveBucket){
   if(path.resolve(AUTH_DIR)===path.resolve(legacy))return;
   const sourceExists=await fs.stat(legacy).then(()=>true).catch(()=>false);
@@ -104,7 +106,9 @@ async function prepareAuthStorage(){
   }while(token);
   return out;
  }
+ console.log('[DGN] harici depodaki WhatsApp oturum dosyaları kontrol ediliyor');
  const remote=await listAuthObjects();
+ console.log('[DGN] harici oturum dosyası sayısı='+remote.length);
  const cache=new Map();
  if(remote.length){
   let total=0;
@@ -122,7 +126,9 @@ async function prepareAuthStorage(){
   if(total!==expected)throw new Error('Harici WhatsApp oturumu doğrulanamadı; eski oturum dosyaları korunuyor');
   console.log('[DGN] WhatsApp oturumu ayrı nesne deposundan geri yüklendi; dosya='+remote.length+', bayt='+total);
  }else{
+  console.log('[DGN] mevcut WhatsApp oturumu yerel diskten okunuyor');
   const source=await walk(legacy);
+  console.log('[DGN] yerel oturum dosyası sayısı='+source.length);
   if(!source.length)throw new Error('Eski WhatsApp oturum dosyaları bulunamadı; oturum başlatılmadı');
   console.log('[DGN] WhatsApp oturumu harici depoya hazırlanıyor; dosya='+source.length+', bayt='+source.reduce((n,x)=>n+x.size,0));
   await fs.cp(legacy,AUTH_DIR,{recursive:true,force:true});
