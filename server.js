@@ -245,7 +245,14 @@ sock.ev.on('messages.upsert',async({messages,type})=>{
 app.get('/api/health',(q,r)=>r.json({ok:true,brand:'DGN ONLINE',whatsapp:waStatus,running:state.running,selectedCount:state.selected.length,targetConfigured:!!state.target,counts:state.counts}));
 app.post('/api/login',(q,r)=>{if(!process.env.ADMIN_PASSWORD)return r.status(503).json({error:'Şifre henüz ayarlanmamış'});r.status(q.body.password===process.env.ADMIN_PASSWORD?200:401).json({ok:q.body.password===process.env.ADMIN_PASSWORD})});
 app.get('/api/disk',async(q,r)=>{try{
-  let used=0,count=0,largest=[];
+  let visible=0,allocated=0,count=0,bakCount=0,bakBytes=0,jsonCount=0,largest=[];
+  async function walk(dir,depth=0){let entries=[];try{entries=await fs.readdir(dir,{withFileTypes:true})}catch{return}
+    for(const ent of entries){const p=path.join(dir,ent.name);try{const st=await fs.stat(p);if(st.isDirectory()&&depth<8)await walk(p,depth+1);else if(st.isFile()){visible+=st.size;allocated+=(st.blocks||0)*512;count++;if(p.endsWith('.bak')){bakCount++;bakBytes+=st.size}else if(p.endsWith('.json'))jsonCount++;if(largest.length<5){largest.push({path:path.relative(DATA,p),bytes:st.size})}else if(st.size>Math.min(...largest.map(x=>x.bytes))){largest.sort((a,b)=>b.bytes-a.bytes);largest[4]={path:path.relative(DATA,p),bytes:st.size}}}}catch{}}
+  }
+  await walk(DATA);largest.sort((a,b)=>b.bytes-a.bytes);
+  let stat=null;try{const s=await fs.statfs(DATA);stat={blockSize:s.bsize,totalBlocks:s.blocks,freeBlocks:s.bfree,availableBlocks:s.bavail,totalInodes:s.files,freeInodes:s.ffree,availableBytes:s.bavail*s.bsize}}catch{}
+  r.json({visibleBytes:visible,allocatedBytes:allocated,fileCount:count,jsonCount,bakCount,bakBytes,largest,filesystem:stat});
+}catch(e){r.status(500).json({error:'Disk tanılama başarısız'})}});  let used=0,count=0,largest=[];
   async function walk(dir,depth=0){let entries=[];try{entries=await fs.readdir(dir,{withFileTypes:true})}catch{return}
     for(const ent of entries){const p=path.join(dir,ent.name);try{const st=await fs.stat(p);if(st.isDirectory()&&depth<8)await walk(p,depth+1);else if(st.isFile()){used+=st.size;count++;largest.push({path:path.relative(DATA,p),bytes:st.size});}}catch{}}
   }
