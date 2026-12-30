@@ -11,14 +11,30 @@ const PORT=process.env.PORT||3000, DATA=process.env.DATA_DIR||'/data', AUTH_DIR=
 await fs.mkdir(DATA,{recursive:true});
 const file=path.join(DATA,'state.json');
 const blank={selected:[],target:'',running:false,groups:[],seen:[],history:[],senderPhones:{},counts:{received:0,forwarded:0,duplicates:0,filtered:0}};
-let state; try{state={...blank,...JSON.parse(await fs.readFile(file,'utf8'))}}catch{state=structuredClone(blank)}
+let state;
+try{state={...blank,...JSON.parse(await fs.readFile(file,'utf8'))}}
+catch{
+ try{
+  state={...blank,...JSON.parse(await fs.readFile(file+'.bak','utf8'))};
+  await fs.rename(file+'.bak',file);
+  console.log('[DGN] state.json bozuk bulundu; son sağlam yedek geri yüklendi');
+ }catch{state=structuredClone(blank);console.error('[DGN] state.json okunamadı ve sağlam yedek yok; WhatsApp oturumu korunur, grup/hedef ayarları yeniden seçilmelidir');}
+}
 let sock=null,qrData=null,waStatus='Bağlı değil',groups=Array.isArray(state.groups)?state.groups:[],busy=false;
 // Disk acil bakımı: ilan geçmişi ve eski mükerrer kayıtları silinir; WhatsApp oturumu,
 // kaynak/hedef grup ayarları ve gönderen eşleşmeleri korunur.
 if(Array.isArray(state.history))state.history=[];
 if(Array.isArray(state.seen)&&state.seen.length>500)state.seen=state.seen.slice(0,500);
 
-const save=async()=>{state.groups=groups;await fs.writeFile(file,JSON.stringify(state,null,2))};
+const save=async()=>{
+ state.groups=groups;
+ const tmp=file+'.tmp',backup=file+'.bak';
+ await fs.writeFile(tmp,JSON.stringify(state,null,2));
+ let moved=false;
+ try{await fs.rename(file,backup);moved=true}catch(e){if(e.code!=='ENOENT')throw e}
+ try{await fs.rename(tmp,file)}
+ catch(e){if(moved){try{await fs.rename(backup,file)}catch{}}throw e}
+};
 async function pruneRecoverableAuthBackups(){
  let removed=0,recovered=0,freed=0;
  const root=path.join(DATA,'auth');
