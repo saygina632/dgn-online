@@ -19,6 +19,27 @@ if(Array.isArray(state.history))state.history=[];
 if(Array.isArray(state.seen)&&state.seen.length>500)state.seen=state.seen.slice(0,500);
 
 const save=async()=>{state.groups=groups;await fs.writeFile(file,JSON.stringify(state,null,2))};
+async function pruneRecoverableAuthBackups(){
+ let removed=0,freed=0;
+ const root=path.join(DATA,'auth');
+ async function walk(dir){let entries=[];try{entries=await fs.readdir(dir,{withFileTypes:true})}catch{return}
+  for(const ent of entries){const p=path.join(dir,ent.name);try{
+   if(ent.isDirectory()){await walk(p);continue}
+   if(!ent.isFile()||!p.endsWith('.json.bak'))continue;
+   const primary=p.slice(0,-4);
+   const raw=await fs.readFile(primary,'utf8');
+   JSON.parse(raw);
+   const backupRaw=await fs.readFile(p,'utf8');
+   JSON.parse(backupRaw);
+   const st=await fs.stat(p);
+   await fs.unlink(p);
+   removed++;freed+=st.size;
+  }catch{}}
+ }
+ await walk(root);
+ console.log('[DGN] güvenli yedek temizliği: doğrulanmış ana dosyası bulunan auth yedekleri='+removed+', kazanılan bayt='+freed);
+ return {removed,freed};
+}
 const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
 const clean=s=>String(s||'').toLocaleLowerCase('tr-TR').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/https?:\/\/\S+/g,' ').replace(/[^a-z0-9çğıöşü+\s]/gi,' ').replace(/\s+/g,' ').trim();
 function isJobAd(s){
@@ -261,4 +282,4 @@ app.post('/api/selection',async(q,r)=>{state.selected=Array.isArray(q.body.selec
 app.post('/api/target',async(q,r)=>{const id=q.body.target;if(id&&!groups.some(g=>g.id===id))return r.status(400).json({error:'Hedef grup bulunamadı'});state.target=id||'';await save();r.json({ok:true})});
 app.post('/api/run',async(q,r)=>{if(q.body.running&&(!sock||!state.target||!state.selected.length))return r.status(400).json({error:'WhatsApp, hedef grup ve kaynak gruplar hazır olmalı'});state.running=!!q.body.running;await save();r.json({running:state.running})});
 app.post('/api/logout',async(q,r)=>{state.running=false;await save();try{await sock?.logout()}catch{}sock=null;qrData=null;waStatus='Oturum kapatıldı';r.json({ok:true})});
-app.listen(PORT,'0.0.0.0',()=>{console.log('DGN ONLINE listening on '+PORT);setTimeout(()=>startWA().catch(e=>log('error','Otomatik WhatsApp bağlantısı: '+e.message)),1500)});
+app.listen(PORT,'0.0.0.0',()=>{console.log('DGN ONLINE listening on '+PORT);setTimeout(async()=>{await pruneRecoverableAuthBackups();startWA().catch(e=>log('error','Otomatik WhatsApp bağlantısı: '+e.message))},1500)});
