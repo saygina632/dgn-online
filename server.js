@@ -252,14 +252,8 @@ app.get('/api/disk',async(q,r)=>{try{
   await walk(DATA);largest.sort((a,b)=>b.bytes-a.bytes);
   let stat=null;try{const s=await fs.statfs(DATA);stat={blockSize:s.bsize,totalBlocks:s.blocks,freeBlocks:s.bfree,availableBlocks:s.bavail,totalInodes:s.files,freeInodes:s.ffree,availableBytes:s.bavail*s.bsize}}catch{}
   r.json({visibleBytes:visible,allocatedBytes:allocated,fileCount:count,jsonCount,bakCount,bakBytes,largest,filesystem:stat});
-}catch(e){r.status(500).json({error:'Disk tanılama başarısız'})}});  let used=0,count=0,largest=[];
-  async function walk(dir,depth=0){let entries=[];try{entries=await fs.readdir(dir,{withFileTypes:true})}catch{return}
-    for(const ent of entries){const p=path.join(dir,ent.name);try{const st=await fs.stat(p);if(st.isDirectory()&&depth<8)await walk(p,depth+1);else if(st.isFile()){used+=st.size;count++;largest.push({path:path.relative(DATA,p),bytes:st.size});}}catch{}}
-  }
-  await walk(DATA);largest.sort((a,b)=>b.bytes-a.bytes);
-  let stat=null;try{const s=await fs.statfs(DATA);stat={blockSize:s.bsize,totalBlocks:s.blocks,freeBlocks:s.bfree,availableBlocks:s.bavail,totalInodes:s.files,freeInodes:s.ffree,availableBytes:s.bavail*s.bsize}}catch{}
-  r.json({visibleBytes:used,fileCount:count,largest:largest.slice(0,25),filesystem:stat});
-}catch(e){r.status(500).json({error:'Disk tanılama başarısız'})}});app.use('/api',auth);
+}catch(e){r.status(500).json({error:'Disk tanılama başarısız'})}});
+app.use('/api',auth);
 app.get('/api/state',(q,r)=>r.json({status:waStatus,qr:qrData,groups,selected:state.selected,target:state.target,running:state.running,counts:state.counts,history:state.history.slice(0,100)}));
 app.post('/api/connect',async(q,r)=>{startWA().catch(()=>{});r.json({ok:true})});
 app.post('/api/refresh',async(q,r)=>{await loadGroups();r.json({groups})});
