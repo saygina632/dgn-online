@@ -134,11 +134,22 @@ async function prepareAuthStorage(){
  syncAuthToArchive=async()=>{
   if(syncing)return;syncing=true;
   try{
-   await fs.rm(archivePath,{force:true});
-   await tar.c({gzip:true,file:archivePath,cwd:AUTH_DIR},['.']);
-   const bytes=await fs.readFile(archivePath);
-   await archiveS3.send(new PutObjectCommand({Bucket:archiveBucket,Key:archiveKey,Body:bytes,ContentType:'application/gzip'}));
-   console.log('[DGN] WhatsApp oturum arşivi güncellendi; bayt='+bytes.length);
+   let completed=false,lastError=null;
+   for(let attempt=1;attempt<=3&&!completed;attempt++){
+    try{
+     await fs.rm(archivePath,{force:true});
+     await tar.c({gzip:true,file:archivePath,cwd:AUTH_DIR},['.']);
+     const bytes=await fs.readFile(archivePath);
+     await archiveS3.send(new PutObjectCommand({Bucket:archiveBucket,Key:archiveKey,Body:bytes,ContentType:'application/gzip'}));
+     console.log('[DGN] WhatsApp oturum arşivi güncellendi; bayt='+bytes.length);
+     completed=true;
+    }catch(e){
+     lastError=e;
+     if(e.code!=='ENOENT'||attempt===3)break;
+     await new Promise(resolve=>setTimeout(resolve,1200));
+    }
+   }
+   if(!completed)throw lastError||new Error('oturum arşivi güncellenemedi');
   }catch(e){console.error('[DGN] WhatsApp oturum arşivi güncellenemedi:',e.message)}
   finally{syncing=false}
  };
